@@ -5,24 +5,47 @@ import { env, SERVER_ROOT } from './env.js'
 
 let initError = null
 
-function loadServiceAccount() {
-  if (env.firebaseServiceAccountJson) {
-    return JSON.parse(env.firebaseServiceAccountJson)
+function parseServiceAccountJson(rawJson) {
+  let cleaned = rawJson.trim()
+  if (
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('"') && cleaned.endsWith('"'))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim()
   }
 
-  if (env.firebaseServiceAccountPath) {
-    const resolvedPath = path.isAbsolute(env.firebaseServiceAccountPath)
-      ? env.firebaseServiceAccountPath
-      : path.resolve(SERVER_ROOT, env.firebaseServiceAccountPath)
+  const parsed = JSON.parse(cleaned)
+  if (typeof parsed.private_key === 'string') {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n')
+  }
+  return parsed
+}
 
-    if (!fs.existsSync(resolvedPath)) {
-      throw new Error(`Firebase service account file not found at ${resolvedPath}`)
+function loadServiceAccount() {
+  if (env.firebaseServiceAccountJson) {
+    return parseServiceAccountJson(env.firebaseServiceAccountJson)
+  }
+
+  const candidatePaths = []
+  if (env.firebaseServiceAccountPath) {
+    candidatePaths.push(
+      path.isAbsolute(env.firebaseServiceAccountPath)
+        ? env.firebaseServiceAccountPath
+        : path.resolve(SERVER_ROOT, env.firebaseServiceAccountPath)
+    )
+  }
+  // Render Secret Files mount automatically under /etc/secrets/<filename>
+  candidatePaths.push('/etc/secrets/firebase-service-account.json')
+  candidatePaths.push(path.resolve(SERVER_ROOT, 'firebase-service-account.json'))
+
+  for (const candidate of candidatePaths) {
+    if (candidate && fs.existsSync(candidate)) {
+      return parseServiceAccountJson(fs.readFileSync(candidate, 'utf8'))
     }
-    return JSON.parse(fs.readFileSync(resolvedPath, 'utf8'))
   }
 
   throw new Error(
-    'Missing FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON in server/.env'
+    'Missing Firebase Admin credentials. Set FIREBASE_SERVICE_ACCOUNT_JSON or upload Render Secret File firebase-service-account.json.'
   )
 }
 

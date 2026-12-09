@@ -55,7 +55,7 @@ npm run dev
 1. **Backend — Render Free Web Service** (keeps the existing Express server intact, zero credit card):
    - Push this repo to GitHub and create a new **Web Service** on [render.com](https://render.com/) using [render.yaml](file:///c:/Users/MARS/OneDrive/Desktop/Gen%20AI%20Hack3/render.yaml) (`Root Directory: server`, `Build Command: npm install`, `Start Command: npm start`, `Plan: Free`).
    - Add these secret Environment Variables in Render:
-     - `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-4-hydrogen`
+     - `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite` *(with automatic failover to `gemini-3.5-flash`, `gemini-3.6-flash`, `gemini-3.1-flash-lite`)*
      - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET_NAME=trace-item-images`
      - `FIREBASE_SERVICE_ACCOUNT_JSON` *(paste the full single-line JSON of your Firebase service account)*
      - `CLIENT_ORIGIN` *(set to your Vercel URL + localhost, e.g. `https://trace-lost-and-found.vercel.app,http://localhost:5173`)*

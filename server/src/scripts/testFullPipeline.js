@@ -261,7 +261,11 @@ async function run() {
       body: JSON.stringify({ matchId: topMatch.id }),
     })
     const verCreateJson = await verCreateRes.json()
-    assert.equal(verCreateRes.status, 201)
+    assert.equal(
+      verCreateRes.status,
+      201,
+      `POST /api/verifications failed (${verCreateRes.status}): ${JSON.stringify(verCreateJson)}`
+    )
     const verification = verCreateJson.verification
     cleanupState.verificationIds.push(verification.id)
     const questionsBlob = JSON.stringify(verification.questions).toLowerCase()
@@ -276,13 +280,19 @@ async function run() {
       body: JSON.stringify({
         answers: verification.questions.map((q) => ({
           questionId: q.id,
-          answer: 'There is a small gold star sticker inside the charging case lid, navy blue Sony case with silver stripe.',
+          answer:
+            'It is a navy blue Sony wireless earbuds charging case with a silver horizontal stripe, lost near the Main Library 2nd floor desk, and there is a small gold star sticker inside the charging lid.',
         })),
       }),
     })
     const submitJson = await submitRes.json()
     assert.equal(submitRes.status, 200)
-    assert.ok(submitJson.verification.evaluationScore >= 70, 'Correct answer should score high')
+    assert.ok(
+      submitJson.verification.evaluationScore >= 70,
+      `Expected score >= 70, got ${submitJson.verification.evaluationScore} (questions=${JSON.stringify(
+        verification.questions
+      )}, reasoning=${submitJson.verification.evaluationReasoning})`
+    )
 
     const confirmRes = await fetch(`${BASE_URL}/api/verifications/${verification.id}/confirm`, {
       method: 'POST',

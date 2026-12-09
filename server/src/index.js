@@ -2,7 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import rateLimit from 'express-rate-limit'
-import { env } from './config/env.js'
+import { env, isOriginAllowed } from './config/env.js'
 import healthRoutes from './routes/healthRoutes.js'
 import profileRoutes from './routes/profileRoutes.js'
 import itemRoutes from './routes/itemRoutes.js'
@@ -24,10 +24,7 @@ app.use(helmet())
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow server-to-server health checks / curl without Origin header
-      if (!origin) return callback(null, true)
-      const normalized = origin.trim().replace(/\/+$/, '')
-      if (env.allowedOrigins.includes(normalized)) {
+      if (isOriginAllowed(origin)) {
         return callback(null, true)
       }
       const corsErr = new Error(`CORS blocked origin: ${origin}`)

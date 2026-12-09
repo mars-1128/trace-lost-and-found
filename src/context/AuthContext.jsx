@@ -9,7 +9,7 @@ import {
   updateProfile,
 } from 'firebase/auth'
 import { auth, isFirebaseConfigured } from '../lib/firebase'
-import { apiRequest } from '../lib/apiClient'
+import { apiRequest, wakeBackend } from '../lib/apiClient'
 import { AuthContext } from './useAuth'
 
 function mapAuthError(error) {
@@ -56,6 +56,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   useEffect(() => {
+    wakeBackend()
     if (!isFirebaseConfigured || !auth) {
       return undefined
     }

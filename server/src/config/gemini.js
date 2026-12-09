@@ -11,8 +11,7 @@ export function getGeminiClient() {
   if (!cachedAi) {
     cachedAi = new GoogleGenAI({
       apiKey: env.geminiApiKey,
-      maxRetries: 1,
-      httpOptions: { timeout: 30000 },
+      httpOptions: { timeout: 25000 },
     })
   }
   return cachedAi
@@ -20,8 +19,31 @@ export function getGeminiClient() {
 
 function isRetryableGeminiError(error) {
   const status = error?.status || error?.statusCode || error?.cause?.statusCode
-  return status === 429 || status === 503 || status === 500
+  if (status === 404 || status === 429 || status === 500 || status === 503) {
+    return true
+  }
+  const name = String(error?.name || '')
+  const msg = String(error?.message || '').toLowerCase()
+  return (
+    name === 'TimeoutError' ||
+    name === 'AbortError' ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('high demand')
+  )
 }
+
+const FAST_FAILOVER_REQUEST_OPTIONS = {
+  retries: { strategy: 'none' },
+  timeout_ms: 25000,
+}
+
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+]
 
 export async function createGeminiInteraction(params) {
   const ai = getGeminiClient()
@@ -29,27 +51,55 @@ export async function createGeminiInteraction(params) {
 
   // Stateful follow-up turns must stay on the same model/interaction chain
   if (params.previous_interaction_id) {
-    return ai.interactions.create({ ...params, model: primaryModel })
+    try {
+      return await ai.interactions.create(
+        { ...params, model: primaryModel },
+        FAST_FAILOVER_REQUEST_OPTIONS
+      )
+    } catch (error) {
+      const wrapped = new Error(`Gemini follow-up failed (${primaryModel}): ${error.message}`, {
+        cause: error,
+      })
+      wrapped.status = 503
+      throw wrapped
+    }
   }
 
-  const candidateModels = Array.from(
-    new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-4-argon'])
-  )
+  const candidateModels = Array.from(new Set([primaryModel, ...GEMINI_FALLBACK_MODELS]))
 
   let lastError = null
   for (const model of candidateModels) {
     try {
-      const interaction = await ai.interactions.create({ ...params, model })
+      const interaction = await ai.interactions.create(
+        { ...params, model },
+        FAST_FAILOVER_REQUEST_OPTIONS
+      )
+      if (!interaction.model) {
+        interaction.model = model
+      }
       return interaction
     } catch (error) {
       lastError = error
       if (!isRetryableGeminiError(error)) {
+        const status = error?.status || error?.statusCode
+        if (status === 401 || status === 403) {
+          const authErr = new Error(`Gemini API authentication failed: ${error.message}`, {
+            cause: error,
+          })
+          authErr.status = 502
+          throw authErr
+        }
         throw error
       }
     }
   }
 
-  throw lastError
+  const exhaustedErr = new Error(
+    `All Gemini models are temporarily busy or rate-limited: ${lastError?.message || 'Unknown error'}`,
+    { cause: lastError }
+  )
+  exhaustedErr.status = 503
+  throw exhaustedErr
 }
 
 export async function checkGeminiConnection() {

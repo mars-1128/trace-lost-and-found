@@ -61,7 +61,8 @@ export async function createVerificationChallenge({ matchId, requesterUid }) {
 
   const systemInstruction = [
     'You are TRACE Agent 3 (Ownership Verification Detective).',
-    'Generate 2 to 3 targeted ownership verification questions for the claimant based on the private clues and item context.',
+    'Generate 2 targeted ownership verification questions for the claimant based ONLY on facts present in Finder Private Clue, Finder Vision Private Hints, or the matched item context.',
+    'Never invent unknowable questions (such as serial numbers, purchase receipts, or passwords) unless present in the clues.',
     'CRITICAL SECURITY RULE: The public `prompt` questions MUST NEVER reveal or hint at the secret answer or private identifying details.',
     'Put what a correct answer must mention inside `rubricHint` (stored strictly server-side).',
     'Return ONLY valid JSON matching the schema.',

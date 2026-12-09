@@ -1,6 +1,9 @@
+import fs from 'node:fs'
 import dotenv from 'dotenv'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+const fsExists = (p) => fs.existsSync(p)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const SERVER_ROOT = path.resolve(__dirname, '..', '..')
@@ -21,7 +24,7 @@ export const env = {
   allowedOrigins: parseAllowedOrigins(process.env.CLIENT_ORIGIN),
   nodeEnv: process.env.NODE_ENV || 'development',
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || '',
-  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen',
+  geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite',
   supabaseUrl: process.env.SUPABASE_URL?.trim() || '',
   supabaseSecretKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
   supabaseBucket: process.env.SUPABASE_BUCKET_NAME?.trim() || 'trace-item-images',
@@ -29,7 +32,25 @@ export const env = {
   firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() || '',
 }
 
+export function isOriginAllowed(origin, allowedOrigins = env.allowedOrigins) {
+  if (!origin) return true
+  const normalized = origin.trim().replace(/\/+$/, '')
+  return allowedOrigins.some((pattern) => {
+    if (pattern === normalized) return true
+    // Support explicit opt-in wildcard preview origins such as https://*.vercel.app
+    if (pattern.startsWith('https://*.')) {
+      const suffix = pattern.slice('https://*'.length)
+      return normalized.startsWith('https://') && normalized.endsWith(suffix)
+    }
+    return false
+  })
+}
+
 export function getEnvStatus() {
+  const hasSecretFile =
+    fsExists('/etc/secrets/firebase-service-account.json') ||
+    Boolean(env.firebaseServiceAccountPath)
+
   return {
     geminiConfigured: Boolean(env.geminiApiKey && !env.geminiApiKey.startsWith('your_')),
     supabaseConfigured: Boolean(
@@ -38,8 +59,6 @@ export function getEnvStatus() {
         !env.supabaseUrl.includes('your-project-ref') &&
         !env.supabaseSecretKey.startsWith('your_')
     ),
-    firebaseAdminConfigured: Boolean(
-      env.firebaseServiceAccountJson || env.firebaseServiceAccountPath
-    ),
+    firebaseAdminConfigured: Boolean(env.firebaseServiceAccountJson || hasSecretFile),
   }
 }
