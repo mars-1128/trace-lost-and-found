@@ -1,0 +1,459 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — TRACE (AI Lost & Found Detective)
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore
+// collections and document structures:
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - uid: string (required, immutable, must equal {uid} and request.auth.uid)
+//   - email: string (required, <= 320 chars, valid email or empty string)
+//   - name: string (required, 2..80 chars)
+//   - campusId: string (required, 0..40 chars)
+//   - department: string (required, 0..80 chars)
+//   - role: string (required, immutable on client update; client create restricted to 'student', 'faculty', or 'staff'; never 'admin')
+//   - notificationPrefs: map (required, exact keys: matchAlerts [bool], requireHumanApproval [bool])
+//   - createdAt: timestamp (required, immutable, recent/server timestamp on create)
+//   - updatedAt: timestamp (required, recent/server timestamp)
+//
+// Collection: lostItems/{itemId}
+// Document ID: Auto-generated or backend-assigned ID
+// Public-safe fields only; secret clues MUST NEVER be stored here.
+// Fields:
+//   - ownerUid: string (required, immutable, must equal request.auth.uid on create)
+//   - title: string (required, 3..120 chars)
+//   - category: string (required, 2..50 chars)
+//   - location: string (required, 2..100 chars)
+//   - description: string (required, 10..2000 chars)
+//   - status: string (required, 'active' on create; valid transitions in ['active', 'matched', 'verifying', 'recovered', 'closed'])
+//   - color: string (optional, 0..60 chars)
+//   - brand: string (optional, 0..80 chars)
+//   - dateLost: string (optional, 0..30 chars)
+//   - date: string (optional, 0..30 chars)
+//   - imagePath: string (optional, 1..300 chars, safe relative storage path)
+//   - ownerName: string (optional, 1..80 chars, non-PII display name)
+//   - aiAttributes: map (optional, backend-enriched only; immutable from client)
+//   - visualTags: list (optional, backend-enriched only; immutable from client)
+//   - createdAt: timestamp (required, immutable, recent/server timestamp on create)
+//   - updatedAt: timestamp (required, recent/server timestamp)
+//
+// Collection: foundItems/{itemId}
+// Document ID: Auto-generated or backend-assigned ID
+// Public-safe fields only; secret clues MUST NEVER be stored here.
+// Fields:
+//   - finderUid: string (required, immutable, must equal request.auth.uid on create)
+//   - title: string (required, 3..120 chars)
+//   - category: string (required, 2..50 chars)
+//   - location: string (required, 2..100 chars)
+//   - description: string (required, 10..2000 chars)
+//   - status: string (required, 'active' on create; valid transitions in ['active', 'matched', 'verifying', 'recovered', 'closed'])
+//   - color: string (optional, 0..60 chars)
+//   - brand: string (optional, 0..80 chars)
+//   - dateFound: string (optional, 0..30 chars)
+//   - date: string (optional, 0..30 chars)
+//   - imagePath: string (optional, 1..300 chars, safe relative storage path)
+//   - finderName: string (optional, 1..80 chars, non-PII display name)
+//   - aiAttributes: map (optional, backend-enriched only; immutable from client)
+//   - visualTags: list (optional, backend-enriched only; immutable from client)
+//   - createdAt: timestamp (required, immutable, recent/server timestamp on create)
+//   - updatedAt: timestamp (required, recent/server timestamp)
+//
+// Collection: privateItemClues/{itemId}
+//   - STRICTLY server-only (Firebase Admin SDK). All client access denied.
+//
+// Collection: privateVerificationRubrics/{verificationId}
+//   - STRICTLY server-only (Firebase Admin SDK). All client access denied.
+//
+// Collection: potentialMatches/{matchId}
+//   - Read: only resource.data.lostOwnerUid or resource.data.finderUid
+//   - Write: backend-only (all client writes denied)
+//
+// Collection: verificationRequests/{verificationId}
+//   - Read: only resource.data.claimantUid or resource.data.verifierUid
+//   - Write: backend-only (all client writes denied)
+//
+// Collection: notifications/{notificationId}
+//   - Read: only resource.data.recipientUid
+//   - Update: only resource.data.recipientUid, restricted strictly to the 'read' boolean field
+//   - Create/Delete: backend-only (client create/delete denied)
+//
+// Collection: recoveryRecords/{recoveryId}
+//   - Read: only resource.data.ownerUid or resource.data.finderUid
+//   - Write: backend-only (all client writes denied)
+//
+// Collection: agentTasks/{taskId}
+//   - Read: only resource.data.userUid
+//   - Write: backend-only (all client writes denied)
+//
+// Collection: agentActivityLogs/{logId}
+//   - Read: only resource.data.userUid
+//   - Write: backend-only (all client writes denied)
+//
+// Collection: _healthchecks/{docId}
+//   - STRICTLY server-only (Firebase Admin SDK). All client access denied.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(data, field, minLen, maxLen) {
+      return data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 320 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isRecentTimestamp(ts) {
+      return ts is timestamp &&
+        ts >= request.time - duration.value(5, 'm') &&
+        ts <= request.time + duration.value(1, 'm');
+    }
+
+    function isValidImagePath(path) {
+      return path is string &&
+        path.size() >= 1 &&
+        path.size() <= 300 &&
+        !path.matches(".*\\.\\..*") &&
+        path.matches("^[a-zA-Z0-9/_.-]+$");
+    }
+
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map &&
+        prefs.keys().hasOnly(['matchAlerts', 'requireHumanApproval']) &&
+        prefs.keys().hasAll(['matchAlerts', 'requireHumanApproval']) &&
+        prefs.matchAlerts is bool &&
+        prefs.requireHumanApproval is bool;
+    }
+
+    function isValidItemStatus(status) {
+      return status in ['active', 'matched', 'verifying', 'recovered', 'closed'];
+    }
+
+    function isValidItemStatusTransition(prevStatus, nextStatus) {
+      return prevStatus == nextStatus ||
+        (prevStatus == 'active' && nextStatus in ['matched', 'verifying', 'recovered', 'closed']) ||
+        (prevStatus == 'matched' && nextStatus in ['active', 'verifying', 'recovered', 'closed']) ||
+        (prevStatus == 'verifying' && nextStatus in ['active', 'matched', 'recovered', 'closed']) ||
+        (prevStatus == 'recovered' && nextStatus == 'closed');
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      let allowedFields = [
+        'uid',
+        'email',
+        'name',
+        'campusId',
+        'department',
+        'role',
+        'notificationPrefs',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        validStringLength(data, 'uid', 1, 128) &&
+        data.email is string &&
+        data.email.size() <= 320 &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        validStringLength(data, 'name', 2, 80) &&
+        validStringLength(data, 'campusId', 0, 40) &&
+        validStringLength(data, 'department', 0, 80) &&
+        data.role in ['student', 'faculty', 'staff', 'admin'] &&
+        isValidNotificationPrefs(data.notificationPrefs) &&
+        data.createdAt is timestamp &&
+        isRecentTimestamp(data.updatedAt);
+    }
+
+    function isValidLostItem(data) {
+      let requiredFields = [
+        'ownerUid',
+        'title',
+        'category',
+        'location',
+        'description',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedFields = [
+        'ownerUid',
+        'title',
+        'category',
+        'location',
+        'description',
+        'status',
+        'color',
+        'brand',
+        'dateLost',
+        'date',
+        'imagePath',
+        'ownerName',
+        'aiAttributes',
+        'visualTags',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        validStringLength(data, 'ownerUid', 1, 128) &&
+        validStringLength(data, 'title', 3, 120) &&
+        validStringLength(data, 'category', 2, 50) &&
+        validStringLength(data, 'location', 2, 100) &&
+        validStringLength(data, 'description', 10, 2000) &&
+        isValidItemStatus(data.status) &&
+        isValidOptionalString(data, 'color', 0, 60) &&
+        isValidOptionalString(data, 'brand', 0, 80) &&
+        isValidOptionalString(data, 'dateLost', 0, 30) &&
+        isValidOptionalString(data, 'date', 0, 30) &&
+        (!('imagePath' in data) || isValidImagePath(data.imagePath)) &&
+        isValidOptionalString(data, 'ownerName', 1, 80) &&
+        (!('aiAttributes' in data) || data.aiAttributes is map) &&
+        (!('visualTags' in data) || (data.visualTags is list && data.visualTags.size() <= 30)) &&
+        data.createdAt is timestamp &&
+        isRecentTimestamp(data.updatedAt);
+    }
+
+    function isValidFoundItem(data) {
+      let requiredFields = [
+        'finderUid',
+        'title',
+        'category',
+        'location',
+        'description',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedFields = [
+        'finderUid',
+        'title',
+        'category',
+        'location',
+        'description',
+        'status',
+        'color',
+        'brand',
+        'dateFound',
+        'date',
+        'imagePath',
+        'finderName',
+        'aiAttributes',
+        'visualTags',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        validStringLength(data, 'finderUid', 1, 128) &&
+        validStringLength(data, 'title', 3, 120) &&
+        validStringLength(data, 'category', 2, 50) &&
+        validStringLength(data, 'location', 2, 100) &&
+        validStringLength(data, 'description', 10, 2000) &&
+        isValidItemStatus(data.status) &&
+        isValidOptionalString(data, 'color', 0, 60) &&
+        isValidOptionalString(data, 'brand', 0, 80) &&
+        isValidOptionalString(data, 'dateFound', 0, 30) &&
+        isValidOptionalString(data, 'date', 0, 30) &&
+        (!('imagePath' in data) || isValidImagePath(data.imagePath)) &&
+        isValidOptionalString(data, 'finderName', 1, 80) &&
+        (!('aiAttributes' in data) || data.aiAttributes is map) &&
+        (!('visualTags' in data) || (data.visualTags is list && data.visualTags.size() <= 30)) &&
+        data.createdAt is timestamp &&
+        isRecentTimestamp(data.updatedAt);
+    }
+
+    function isValidNotificationReadUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+        request.resource.data.read is bool &&
+        request.resource.data.recipientUid == resource.data.recipientUid;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User profiles (PII protected: owner-only read/write, no self-admin escalation)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        uidUnchanged() &&
+        request.resource.data.uid == uid &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.role in ['student', 'faculty', 'staff'] &&
+        isRecentTimestamp(request.resource.data.createdAt);
+      allow update: if isOwner(uid) &&
+        isDocOwner() &&
+        uidNotModified() &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['uid', 'role', 'createdAt']) &&
+        request.resource.data.role == resource.data.role;
+      allow delete: if isOwner(uid);
+    }
+
+    // 2. Lost items (public-safe fields only; secret clues strictly excluded)
+    match /lostItems/{itemId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.status == 'active' || resource.data.ownerUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        isValidLostItem(request.resource.data) &&
+        request.resource.data.status == 'active' &&
+        !('aiAttributes' in request.resource.data) &&
+        !('visualTags' in request.resource.data) &&
+        isRecentTimestamp(request.resource.data.createdAt);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        isValidLostItem(request.resource.data) &&
+        areImmutableFieldsUnchanged(['ownerUid', 'createdAt', 'aiAttributes', 'visualTags']) &&
+        isValidItemStatusTransition(resource.data.status, request.resource.data.status);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+    }
+
+    // 3. Found items (public-safe fields only; secret clues strictly excluded)
+    match /foundItems/{itemId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.status == 'active' || resource.data.finderUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        request.resource.data.finderUid == request.auth.uid &&
+        isValidFoundItem(request.resource.data) &&
+        request.resource.data.status == 'active' &&
+        !('aiAttributes' in request.resource.data) &&
+        !('visualTags' in request.resource.data) &&
+        isRecentTimestamp(request.resource.data.createdAt);
+      allow update: if isAuthenticated() &&
+        resource.data.finderUid == request.auth.uid &&
+        isValidFoundItem(request.resource.data) &&
+        areImmutableFieldsUnchanged(['finderUid', 'createdAt', 'aiAttributes', 'visualTags']) &&
+        isValidItemStatusTransition(resource.data.status, request.resource.data.status);
+      allow delete: if isAuthenticated() &&
+        resource.data.finderUid == request.auth.uid;
+    }
+
+    // 4. Private item clues (STRICTLY server-only via Admin SDK)
+    match /privateItemClues/{itemId} {
+      allow read, write: if false;
+    }
+
+    // 5. Private verification rubrics (STRICTLY server-only via Admin SDK)
+    match /privateVerificationRubrics/{verificationId} {
+      allow read, write: if false;
+    }
+
+    // 6. Potential matches (involved users read-only; backend writes only)
+    match /potentialMatches/{matchId} {
+      allow read: if isAuthenticated() &&
+        (request.auth.uid == resource.data.lostOwnerUid ||
+         request.auth.uid == resource.data.finderUid);
+      allow create, update, delete: if false;
+    }
+
+    // 7. Verification requests (claimant/verifier read-only; backend writes only)
+    match /verificationRequests/{verificationId} {
+      allow read: if isAuthenticated() &&
+        (request.auth.uid == resource.data.claimantUid ||
+         request.auth.uid == resource.data.verifierUid);
+      allow create, update, delete: if false;
+    }
+
+    // 8. Notifications (recipient read and mark-read only; backend creates/deletes)
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() &&
+        resource.data.recipientUid == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        resource.data.recipientUid == request.auth.uid &&
+        isValidNotificationReadUpdate();
+      allow create, delete: if false;
+    }
+
+    // 9. Recovery records (owner/finder read-only; backend writes only)
+    match /recoveryRecords/{recoveryId} {
+      allow read: if isAuthenticated() &&
+        (request.auth.uid == resource.data.ownerUid ||
+         request.auth.uid == resource.data.finderUid);
+      allow create, update, delete: if false;
+    }
+
+    // 10. Agent tasks and activity logs (user read-only; backend writes only)
+    match /agentTasks/{taskId} {
+      allow read: if isAuthenticated() &&
+        resource.data.userUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /agentActivityLogs/{logId} {
+      allow read: if isAuthenticated() &&
+        resource.data.userUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // 11. Backend healthchecks (deny all client access)
+    match /_healthchecks/{docId} {
+      allow read, write: if false;
+    }
+
+    // 12. Default catch-all deny rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
