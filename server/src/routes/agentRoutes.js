@@ -2,6 +2,11 @@ import { Router } from 'express'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { runAgentInvestigation } from '../services/agentOrchestrator.js'
+import {
+  isValidDocId,
+  serializeDoc,
+  sortDescByDateField,
+} from '../utils/firestoreHelpers.js'
 import { sanitizeText } from '../utils/security.js'
 
 const router = Router()
@@ -40,17 +45,10 @@ router.get('/tasks', requireAuth, async (req, res, next) => {
       .limit(25)
       .get()
 
-    const tasks = snap.docs
-      .map((doc) => {
-        const d = doc.data()
-        return {
-          ...d,
-          id: doc.id,
-          createdAt: d.createdAt?.toDate?.()?.toISOString?.() || null,
-          updatedAt: d.updatedAt?.toDate?.()?.toISOString?.() || null,
-        }
-      })
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    const tasks = sortDescByDateField(
+      snap.docs.map((doc) => serializeDoc(doc)),
+      'createdAt'
+    )
 
     return res.json({ ok: true, tasks })
   } catch (error) {
@@ -60,6 +58,10 @@ router.get('/tasks', requireAuth, async (req, res, next) => {
 
 router.get('/tasks/:taskId', requireAuth, async (req, res, next) => {
   try {
+    if (!isValidDocId(req.params.taskId)) {
+      return res.status(400).json({ error: 'Invalid taskId.' })
+    }
+
     const { db } = getFirebaseAdmin()
     const taskSnap = await db.collection('agentTasks').doc(req.params.taskId).get()
     if (!taskSnap.exists) {

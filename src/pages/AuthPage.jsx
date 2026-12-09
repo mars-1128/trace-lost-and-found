@@ -66,13 +66,13 @@ export default function AuthPage() {
           to="/"
           className="mb-6 inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white"
         >
-          <ArrowLeft className="h-4 w-4" /> Back to TRACE Home
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to TRACE Home
         </Link>
 
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
           <div className="mb-6 flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white">
-              <Search className="h-5 w-5" />
+              <Search className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h1 className="text-xl font-bold text-white">
@@ -84,9 +84,11 @@ export default function AuthPage() {
             </div>
           </div>
 
-          <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-950 p-1 ring-1 ring-slate-800">
+          <div role="tablist" aria-label="Authentication mode" className="mb-6 grid grid-cols-2 rounded-xl bg-slate-950 p-1 ring-1 ring-slate-800">
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
               onClick={() => {
                 setMode('login')
                 setError('')
@@ -101,6 +103,8 @@ export default function AuthPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === 'register'}
               onClick={() => {
                 setMode('register')
                 setError('')
@@ -116,8 +120,12 @@ export default function AuthPage() {
           </div>
 
           {error && (
-            <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <div
+              role="alert"
+              aria-live="polite"
+              className="mb-4 flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
@@ -126,14 +134,16 @@ export default function AuthPage() {
             {mode === 'register' && (
               <>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="auth-name" className="mb-1.5 block text-xs font-medium text-slate-300">
                     Full Name
                   </label>
                   <div className="relative">
-                    <User className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
+                    <User className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" aria-hidden="true" />
                     <input
+                      id="auth-name"
                       type="text"
                       required
+                      autoComplete="name"
                       value={form.name}
                       onChange={(e) => setForm({ ...form, name: e.target.value })}
                       placeholder="Aarav Sharma"
@@ -142,10 +152,11 @@ export default function AuthPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  <label htmlFor="auth-campus-id" className="mb-1.5 block text-xs font-medium text-slate-300">
                     Campus Roll / ID (Optional)
                   </label>
                   <input
+                    id="auth-campus-id"
                     type="text"
                     value={form.campusId}
                     onChange={(e) => setForm({ ...form, campusId: e.target.value })}
@@ -157,14 +168,16 @@ export default function AuthPage() {
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              <label htmlFor="auth-email" className="mb-1.5 block text-xs font-medium text-slate-300">
                 Email Address
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
+                <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" aria-hidden="true" />
                 <input
+                  id="auth-email"
                   type="email"
                   required
+                  autoComplete="email"
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   placeholder="student@campus.edu"
@@ -174,14 +187,16 @@ export default function AuthPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              <label htmlFor="auth-password" className="mb-1.5 block text-xs font-medium text-slate-300">
                 Password
               </label>
               <div className="relative">
-                <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
+                <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" aria-hidden="true" />
                 <input
+                  id="auth-password"
                   type="password"
                   required
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
                   placeholder="Minimum 6 characters"
@@ -195,7 +210,7 @@ export default function AuthPage() {
               disabled={submitting}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
               {mode === 'login' ? 'Sign In' : 'Create Account'}
             </button>
           </form>

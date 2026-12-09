@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, History, Loader2, Save, Settings, Shield, User } from 'lucide-react'
+import { History, Loader2, Save, Settings, Shield, User } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import EmptyState from '../components/ui/EmptyState'
 import StatusBadge from '../components/ui/StatusBadge'
+import AlertBanner from '../components/ui/AlertBanner'
+import LoadingState from '../components/ui/LoadingState'
 import { useAuth } from '../context/useAuth'
 import { apiRequest } from '../lib/apiClient'
 
@@ -35,9 +37,7 @@ export function TaskHistoryPage() {
         subtitle="Review past detective runs, tools executed, replanning events, and human approval decisions."
       />
       {loading ? (
-        <div className="flex justify-center rounded-2xl border border-slate-200 bg-white py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-indigo-600" />
-        </div>
+        <LoadingState message="Loading agent task history..." />
       ) : tasks.length === 0 ? (
         <EmptyState
           icon={History}
@@ -125,25 +125,18 @@ function ProfileForm({ initialName, initialCampusId, initialDepartment, onSave }
     >
       <h3 className="text-sm font-semibold text-slate-900">Edit Campus Details</h3>
 
-      {feedback.text && (
-        <div
-          className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-medium ${
-            feedback.type === 'success'
-              ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border border-rose-200 bg-rose-50 text-rose-800'
-          }`}
-        >
-          {feedback.type === 'success' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      <AlertBanner
+        variant={feedback.type === 'success' ? 'success' : 'error'}
+        message={feedback.text}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+          <label htmlFor="profile-name" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
             Full Name
           </label>
           <input
+            id="profile-name"
             type="text"
             required
             value={name}
@@ -152,10 +145,11 @@ function ProfileForm({ initialName, initialCampusId, initialDepartment, onSave }
           />
         </div>
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+          <label htmlFor="profile-campus-id" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
             Campus Roll / ID
           </label>
           <input
+            id="profile-campus-id"
             type="text"
             value={campusId}
             onChange={(e) => setCampusId(e.target.value)}
@@ -164,10 +158,11 @@ function ProfileForm({ initialName, initialCampusId, initialDepartment, onSave }
           />
         </div>
         <div className="sm:col-span-2">
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+          <label htmlFor="profile-dept" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
             Department
           </label>
           <input
+            id="profile-dept"
             type="text"
             value={department}
             onChange={(e) => setDepartment(e.target.value)}
@@ -270,16 +265,17 @@ export function SettingsPage() {
 
       <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Settings className="h-4 w-4 text-indigo-600" />
+          <label htmlFor="pref-match-alerts" className="cursor-pointer">
+            <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Settings className="h-4 w-4 text-indigo-600" aria-hidden="true" />
               Match &amp; Verification Notifications
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-500">
+            </span>
+            <span className="mt-0.5 block text-xs text-slate-600">
               Alert me in-app whenever Agent 2 finds a candidate match above 60% confidence.
-            </p>
-          </div>
+            </span>
+          </label>
           <input
+            id="pref-match-alerts"
             type="checkbox"
             disabled={saving}
             checked={matchAlerts}
@@ -289,16 +285,17 @@ export function SettingsPage() {
         </div>
 
         <div className="flex items-center justify-between gap-4">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Shield className="h-4 w-4 text-emerald-600" />
+          <label htmlFor="pref-human-approval" className="cursor-pointer">
+            <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Shield className="h-4 w-4 text-emerald-600" aria-hidden="true" />
               Require Human Approval Before Sharing Contact Info
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-500">
+            </span>
+            <span className="mt-0.5 block text-xs text-slate-600">
               Agent 4 must always pause and ask for confirmation before revealing handoff details.
-            </p>
-          </div>
+            </span>
+          </label>
           <input
+            id="pref-human-approval"
             type="checkbox"
             disabled={saving}
             checked={requireApproval}
@@ -307,9 +304,7 @@ export function SettingsPage() {
           />
         </div>
 
-        {savedMsg && (
-          <p className="pt-2 text-xs font-medium text-indigo-700">{savedMsg}</p>
-        )}
+        <AlertBanner variant="success" message={savedMsg} />
       </div>
     </div>
   )

@@ -2,34 +2,26 @@ import { Router } from 'express'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import {
-  enrichMatchWithSignedUrls,
+  enrichMatchesWithSignedUrls,
   runMatchingForItem,
 } from '../services/matchingService.js'
+import { fetchDualRoleDocs, isValidDocId } from '../utils/firestoreHelpers.js'
 
 const router = Router()
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const { db } = getFirebaseAdmin()
-    const [ownerSnap, finderSnap] = await Promise.all([
-      db.collection('potentialMatches').where('lostOwnerUid', '==', req.user.uid).limit(30).get(),
-      db.collection('potentialMatches').where('finderUid', '==', req.user.uid).limit(30).get(),
-    ])
-
-    const seen = new Map()
-    for (const doc of [...ownerSnap.docs, ...finderSnap.docs]) {
-      const data = doc.data()
-      seen.set(doc.id, {
-        ...data,
-        id: doc.id,
-        createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
-        updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || null,
-      })
-    }
-
-    const matches = await Promise.all(
-      Array.from(seen.values()).map((m) => enrichMatchWithSignedUrls(m))
+    const rawMatches = await fetchDualRoleDocs(
+      db,
+      'potentialMatches',
+      'lostOwnerUid',
+      'finderUid',
+      req.user.uid,
+      30
     )
+
+    const matches = await enrichMatchesWithSignedUrls(rawMatches)
     matches.sort((a, b) => (b.score || 0) - (a.score || 0))
 
     return res.json({ ok: true, matches })
@@ -41,10 +33,10 @@ router.get('/', requireAuth, async (req, res, next) => {
 router.post('/run', requireAuth, async (req, res, next) => {
   try {
     const itemType = req.body?.itemType === 'found' ? 'found' : 'lost'
-    const itemId = String(req.body?.itemId || '')
+    const itemId = String(req.body?.itemId || '').trim()
     const broadenSearch = Boolean(req.body?.broadenSearch)
-    if (!itemId) {
-      return res.status(400).json({ error: 'itemId is required.' })
+    if (!isValidDocId(itemId)) {
+      return res.status(400).json({ error: 'Valid itemId is required.' })
     }
 
     const col = itemType === 'lost' ? 'lostItems' : 'foundItems'

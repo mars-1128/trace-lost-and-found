@@ -1,6 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app'
 import { getAuth } from 'firebase/auth'
-import { getFirestore } from 'firebase/firestore'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -19,12 +18,10 @@ export const isFirebaseConfigured = Boolean(
 
 let app = null
 let auth = null
-let db = null
 
 if (isFirebaseConfigured) {
   app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig)
   auth = getAuth(app)
-  db = getFirestore(app)
 }
 
-export { app, auth, db }
+export { app, auth }

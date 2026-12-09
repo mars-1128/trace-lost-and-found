@@ -5,7 +5,7 @@ import { env, SERVER_ROOT } from './env.js'
 
 let initError = null
 
-function parseServiceAccountJson(rawJson) {
+export function parseServiceAccountJson(rawJson) {
   let cleaned = rawJson.trim()
   if (
     (cleaned.startsWith("'") && cleaned.endsWith("'")) ||

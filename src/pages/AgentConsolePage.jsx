@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertCircle,
   AlertTriangle,
   Bot,
   CheckCircle2,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
+import AlertBanner from '../components/ui/AlertBanner'
 import { apiRequest } from '../lib/apiClient'
 
 const DEFAULT_PLAN = [
@@ -115,22 +115,18 @@ export default function AgentConsolePage() {
         }
       />
 
-      {error && (
-        <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AlertBanner variant="error" message={error} className="mb-5" />
 
       <form
         onSubmit={handleRunGoal}
         className="mb-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
       >
-        <label className="mb-2 block text-sm font-semibold text-slate-900">
+        <label htmlFor="agent-goal-input" className="mb-2 block text-sm font-semibold text-slate-900">
           Submit Detective Goal
         </label>
         <div className="flex flex-col gap-3 sm:flex-row">
           <input
+            id="agent-goal-input"
             type="text"
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
@@ -168,7 +164,11 @@ export default function AgentConsolePage() {
                 <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-bold text-indigo-700">
                   {index + 1}
                 </span>
+                <label htmlFor={`plan-step-${index}`} className="sr-only">
+                  Plan step {index + 1}
+                </label>
                 <input
+                  id={`plan-step-${index}`}
                   type="text"
                   value={step}
                   onChange={(e) => handleStepChange(index, e.target.value)}
@@ -187,7 +187,11 @@ export default function AgentConsolePage() {
           </ol>
 
           <div className="mt-4 flex gap-2">
+            <label htmlFor="new-plan-step" className="sr-only">
+              Add custom investigation step
+            </label>
             <input
+              id="new-plan-step"
               type="text"
               value={newStep}
               onChange={(e) => setNewStep(e.target.value)}

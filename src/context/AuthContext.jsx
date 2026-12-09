@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   browserLocalPersistence,
   createUserWithEmailAndPassword,
@@ -17,7 +17,11 @@ function mapAuthError(error) {
   if (code === 'auth/email-already-in-use') {
     return 'An account with this email already exists. Try signing in instead.'
   }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
     return 'Incorrect email or password. Please check your credentials.'
   }
   if (code === 'auth/weak-password') {
@@ -49,7 +53,8 @@ export function AuthProvider({ children }) {
       return res.profile
     } catch (error) {
       setProfileWarning(
-        error?.message || 'Could not reach backend profile service. Make sure the Express server is running.'
+        error?.message ||
+          'Could not reach backend profile service. Make sure the Express server is running.'
       )
       return null
     }
@@ -77,7 +82,7 @@ export function AuthProvider({ children }) {
     return () => unsubscribe()
   }, [syncProfile])
 
-  const register = async ({ name, campusId, email, password }) => {
+  const register = useCallback(async ({ name, campusId, email, password }) => {
     if (!auth) {
       throw new Error('Firebase is not configured. Check your .env file.')
     }
@@ -100,32 +105,35 @@ export function AuthProvider({ children }) {
       }
       throw error
     }
-  }
+  }, [])
 
-  const login = async ({ email, password }) => {
-    if (!auth) {
-      throw new Error('Firebase is not configured. Check your .env file.')
-    }
-    try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password)
-      await syncProfile()
-      return cred.user
-    } catch (error) {
-      if (error?.code) {
-        throw new Error(mapAuthError(error), { cause: error })
+  const login = useCallback(
+    async ({ email, password }) => {
+      if (!auth) {
+        throw new Error('Firebase is not configured. Check your .env file.')
       }
-      throw error
-    }
-  }
+      try {
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password)
+        await syncProfile()
+        return cred.user
+      } catch (error) {
+        if (error?.code) {
+          throw new Error(mapAuthError(error), { cause: error })
+        }
+        throw error
+      }
+    },
+    [syncProfile]
+  )
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     if (!auth) return
     await signOut(auth)
     setUser(null)
     setProfile(null)
-  }
+  }, [])
 
-  const updateUserProfile = async (updates) => {
+  const updateUserProfile = useCallback(async (updates) => {
     const res = await apiRequest('/api/profile', {
       method: 'PUT',
       body: JSON.stringify(updates),
@@ -135,24 +143,23 @@ export function AuthProvider({ children }) {
       await updateProfile(auth.currentUser, { displayName: updates.name })
     }
     return res.profile
-  }
+  }, [])
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        profile,
-        loading,
-        profileWarning,
-        isFirebaseConfigured,
-        register,
-        login,
-        logout,
-        refreshProfile: syncProfile,
-        updateUserProfile,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const contextValue = useMemo(
+    () => ({
+      user,
+      profile,
+      loading,
+      profileWarning,
+      isFirebaseConfigured,
+      register,
+      login,
+      logout,
+      refreshProfile: syncProfile,
+      updateUserProfile,
+    }),
+    [user, profile, loading, profileWarning, register, login, logout, syncProfile, updateUserProfile]
   )
+
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>
 }

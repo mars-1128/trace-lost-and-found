@@ -9,6 +9,7 @@ import {
   createNotification,
   createOrUpdateRecoveryForMatch,
 } from './notificationService.js'
+import { isValidDocId } from '../utils/firestoreHelpers.js'
 import { sanitizeUntrustedPromptField } from '../utils/security.js'
 
 const AGENT_TOOLS = [
@@ -101,7 +102,8 @@ const AGENT_TOOLS = [
   },
 ]
 
-async function logTraceStep({
+function buildTraceEntry({
+  db,
   taskId,
   userUid,
   stepIndex,
@@ -113,25 +115,40 @@ async function logTraceStep({
   summary,
   error = null,
 }) {
-  const { db } = getFirebaseAdmin()
   const logRef = db.collection('agentActivityLogs').doc()
-  const entry = {
-    id: logRef.id,
-    taskId,
-    userUid,
-    stepIndex,
-    agentName,
-    phase,
-    toolName,
-    toolInputSafe,
-    toolOutputSafe,
-    summary,
-    error,
-    createdAt: new Date().toISOString(),
-    serverTimestamp: FieldValue.serverTimestamp(),
+  return {
+    ref: logRef,
+    entry: {
+      id: logRef.id,
+      taskId,
+      userUid,
+      stepIndex,
+      agentName,
+      phase,
+      toolName,
+      toolInputSafe,
+      toolOutputSafe,
+      summary,
+      error,
+      createdAt: new Date().toISOString(),
+      serverTimestamp: FieldValue.serverTimestamp(),
+    },
   }
-  await logRef.set(entry)
-  return entry
+}
+
+async function commitTraceEntries(db, builtEntries) {
+  if (!builtEntries.length) return []
+  const batch = db.batch()
+  builtEntries.forEach(({ ref, entry }) => batch.set(ref, entry))
+  await batch.commit()
+  return builtEntries.map((item) => item.entry)
+}
+
+async function logTraceStep(params) {
+  const { db } = getFirebaseAdmin()
+  const built = buildTraceEntry({ db, ...params })
+  await built.ref.set(built.entry)
+  return built.entry
 }
 
 async function executeAgentTool({ name, args, userUid }) {
@@ -139,39 +156,38 @@ async function executeAgentTool({ name, args, userUid }) {
 
   if (name === 'inspect_user_items') {
     const reportType = args?.reportType || 'all'
-    const items = []
+    const queries = []
 
     if (reportType === 'all' || reportType === 'lost') {
-      const lostSnap = await db
-        .collection('lostItems')
-        .where('ownerUid', '==', userUid)
-        .limit(10)
-        .get()
-      lostSnap.docs.forEach((d) => {
-        const data = d.data()
-        items.push({
-          id: d.id,
-          type: 'lost',
-          title: data.title,
-          category: data.category,
-          location: data.location,
-          hasImage: Boolean(data.imagePath),
-          aiSummary: data.aiAnalysis?.visualSummary || null,
-        })
-      })
+      queries.push(
+        db
+          .collection('lostItems')
+          .where('ownerUid', '==', userUid)
+          .limit(10)
+          .get()
+          .then((snap) => ({ type: 'lost', docs: snap.docs }))
+      )
     }
 
     if (reportType === 'all' || reportType === 'found') {
-      const foundSnap = await db
-        .collection('foundItems')
-        .where('finderUid', '==', userUid)
-        .limit(10)
-        .get()
-      foundSnap.docs.forEach((d) => {
+      queries.push(
+        db
+          .collection('foundItems')
+          .where('finderUid', '==', userUid)
+          .limit(10)
+          .get()
+          .then((snap) => ({ type: 'found', docs: snap.docs }))
+      )
+    }
+
+    const groups = await Promise.all(queries)
+    const items = []
+    for (const group of groups) {
+      group.docs.forEach((d) => {
         const data = d.data()
         items.push({
           id: d.id,
-          type: 'found',
+          type: group.type,
           title: data.title,
           category: data.category,
           location: data.location,
@@ -193,8 +209,18 @@ async function executeAgentTool({ name, args, userUid }) {
 
   if (name === 'retrieve_and_analyze_image') {
     const itemType = args?.itemType === 'found' ? 'found' : 'lost'
+    const itemId = String(args?.itemId || '').trim()
+    if (!isValidDocId(itemId)) {
+      return {
+        agentName: 'Agent 1 — Intake & Vision',
+        isError: true,
+        result: { error: 'Invalid itemId format.' },
+        observation: 'Tool received an invalid item ID; replanning required.',
+      }
+    }
+
     const col = itemType === 'lost' ? 'lostItems' : 'foundItems'
-    const snap = await db.collection(col).doc(String(args?.itemId || '')).get()
+    const snap = await db.collection(col).doc(itemId).get()
     if (!snap.exists) {
       return {
         agentName: 'Agent 1 — Intake & Vision',
@@ -212,6 +238,24 @@ async function executeAgentTool({ name, args, userUid }) {
         isError: true,
         result: { error: 'Unauthorized item access.' },
         observation: 'Security policy blocked accessing another user’s private upload.',
+      }
+    }
+
+    // Reuse previously extracted Vision attributes to avoid duplicate Gemini Vision API calls
+    if (
+      item.aiAnalysis &&
+      (!item.imagePath || item.aiAnalysis.analyzedWithImage) &&
+      !args?.forceReanalyze
+    ) {
+      return {
+        agentName: 'Agent 1 — Intake & Vision',
+        result: {
+          fromCache: true,
+          analyzedWithImage: Boolean(item.aiAnalysis.analyzedWithImage),
+          imageAnalyzedBytes: item.imageSizeBytes || 0,
+          extractedAttributes: item.aiAnalysis,
+        },
+        observation: `Reused stored Gemini Vision attributes (${item.aiAnalysis.objectType}, ${item.aiAnalysis.primaryColor}, brand: ${item.aiAnalysis.brandOrModel}) without redundant API call.`,
       }
     }
 
@@ -274,8 +318,17 @@ async function executeAgentTool({ name, args, userUid }) {
 
   if (name === 'run_multimodal_matcher') {
     const sourceType = args?.sourceType === 'found' ? 'found' : 'lost'
+    const itemId = String(args?.itemId || '').trim()
+    if (!isValidDocId(itemId)) {
+      return {
+        agentName: 'Agent 2 — Intelligent Matching',
+        isError: true,
+        result: { error: 'Invalid itemId format.' },
+        observation: 'Matcher received an invalid item ID; replanning required.',
+      }
+    }
     const col = sourceType === 'lost' ? 'lostItems' : 'foundItems'
-    const snap = await db.collection(col).doc(String(args?.itemId || '')).get()
+    const snap = await db.collection(col).doc(itemId).get()
     if (!snap.exists) {
       return {
         agentName: 'Agent 2 — Intelligent Matching',
@@ -470,6 +523,7 @@ Context Item: ${contextItem ? JSON.stringify(contextItem) : 'None provided (call
       }
 
       const functionResults = []
+      const turnBuiltLogs = []
       for (const call of functionCalls) {
         const exec = await executeAgentTool({
           name: call.name,
@@ -481,8 +535,9 @@ Context Item: ${contextItem ? JSON.stringify(contextItem) : 'None provided (call
           pendingApproval = exec.pendingApproval
         }
 
-        logs.push(
-          await logTraceStep({
+        turnBuiltLogs.push(
+          buildTraceEntry({
+            db,
             taskId,
             userUid,
             stepIndex: stepIndex++,
@@ -496,8 +551,9 @@ Context Item: ${contextItem ? JSON.stringify(contextItem) : 'None provided (call
           })
         )
 
-        logs.push(
-          await logTraceStep({
+        turnBuiltLogs.push(
+          buildTraceEntry({
+            db,
             taskId,
             userUid,
             stepIndex: stepIndex++,
@@ -509,8 +565,9 @@ Context Item: ${contextItem ? JSON.stringify(contextItem) : 'None provided (call
         )
 
         if (exec.pendingApproval) {
-          logs.push(
-            await logTraceStep({
+          turnBuiltLogs.push(
+            buildTraceEntry({
+              db,
               taskId,
               userUid,
               stepIndex: stepIndex++,
@@ -530,38 +587,46 @@ Context Item: ${contextItem ? JSON.stringify(contextItem) : 'None provided (call
         })
       }
 
-      interaction = await createGeminiInteraction({
-        model: activeModel,
-        previous_interaction_id: interaction.id,
-        system_instruction: systemInstruction,
-        tools: AGENT_TOOLS,
-        input: functionResults,
-      })
+      const [committedLogs, nextInteraction] = await Promise.all([
+        commitTraceEntries(db, turnBuiltLogs),
+        createGeminiInteraction({
+          model: activeModel,
+          previous_interaction_id: interaction.id,
+          system_instruction: systemInstruction,
+          tools: AGENT_TOOLS,
+          input: functionResults,
+        }),
+      ])
+      logs.push(...committedLogs)
+      interaction = nextInteraction
     }
 
     const finalSummary =
       (interaction.output_text || '').trim() ||
       'Investigation completed across TRACE agents. Check matches and recovery panels for next steps.'
 
-    logs.push(
-      await logTraceStep({
-        taskId,
-        userUid,
-        stepIndex,
-        agentName: currentAgent,
-        phase: 'RESULT',
-        summary: finalSummary,
-      })
-    )
-
     const finalStatus = pendingApproval ? 'awaiting_approval' : 'completed'
-    await taskRef.update({
-      status: finalStatus,
-      currentAgent,
-      pendingApproval,
-      finalSummary,
-      updatedAt: FieldValue.serverTimestamp(),
-    })
+    const [resultLogs] = await Promise.all([
+      commitTraceEntries(db, [
+        buildTraceEntry({
+          db,
+          taskId,
+          userUid,
+          stepIndex,
+          agentName: currentAgent,
+          phase: 'RESULT',
+          summary: finalSummary,
+        }),
+      ]),
+      taskRef.update({
+        status: finalStatus,
+        currentAgent,
+        pendingApproval,
+        finalSummary,
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+    ])
+    logs.push(...resultLogs)
 
     return {
       taskId,
@@ -574,23 +639,27 @@ Context Item: ${contextItem ? JSON.stringify(contextItem) : 'None provided (call
       logs,
     }
   } catch (error) {
-    logs.push(
-      await logTraceStep({
-        taskId,
-        userUid,
-        stepIndex,
-        agentName: currentAgent,
-        phase: 'REPLAN',
-        summary: 'Orchestrator encountered an unexpected error and safely halted.',
-        error: error.message,
-      })
-    )
-    await taskRef.update({
-      status: 'failed',
-      currentAgent,
-      finalSummary: `Halted safely: ${error.message}`,
-      updatedAt: FieldValue.serverTimestamp(),
-    })
+    const [errLogs] = await Promise.all([
+      commitTraceEntries(db, [
+        buildTraceEntry({
+          db,
+          taskId,
+          userUid,
+          stepIndex,
+          agentName: currentAgent,
+          phase: 'REPLAN',
+          summary: 'Orchestrator encountered an unexpected error and safely halted.',
+          error: error.message,
+        }),
+      ]),
+      taskRef.update({
+        status: 'failed',
+        currentAgent,
+        finalSummary: `Halted safely: ${error.message}`,
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+    ])
+    logs.push(...errLogs)
     throw error
   }
 }

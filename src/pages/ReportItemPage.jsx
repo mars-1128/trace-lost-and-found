@@ -1,7 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertCircle,
   ArrowRight,
   Camera,
   CheckCircle2,
@@ -13,8 +12,10 @@ import {
 } from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
+import AlertBanner from '../components/ui/AlertBanner'
 import AiAnalysisCard from '../components/items/AiAnalysisCard'
 import { apiRequest } from '../lib/apiClient'
+import { optimizeImageForUpload } from '../utils/imageOptimizer'
 import {
   ACCEPTED_IMAGE_TYPES,
   CAMPUS_LOCATIONS,
@@ -36,33 +37,48 @@ export default function ReportItemPage({ mode = 'lost' }) {
     secretClue: '',
   })
   const [imageFile, setImageFile] = useState(null)
+  const [imageStats, setImageStats] = useState(null)
   const [previewUrl, setPreviewUrl] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState(null)
 
-  const handleFileChange = (e) => {
-    setError('')
-    const file = e.target.files?.[0]
-    if (!file) return
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [previewUrl])
 
-    if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+  const handleFileChange = async (e) => {
+    setError('')
+    const rawFile = e.target.files?.[0]
+    if (!rawFile) return
+
+    if (!ACCEPTED_IMAGE_TYPES.includes(rawFile.type)) {
       setError('Unsupported file type. Please upload a JPEG, PNG, or WebP image.')
       return
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError('Image exceeds 5 MB limit. Please choose a smaller photo.')
+    if (rawFile.size > MAX_IMAGE_BYTES * 2) {
+      setError('Image is larger than 10 MB. Please select a smaller file.')
+      return
+    }
+
+    const optimized = await optimizeImageForUpload(rawFile)
+    if (optimized.file.size > MAX_IMAGE_BYTES) {
+      setError('Image exceeds 5 MB limit even after compression. Please choose a smaller photo.')
       return
     }
 
     if (previewUrl) URL.revokeObjectURL(previewUrl)
-    setImageFile(file)
-    setPreviewUrl(URL.createObjectURL(file))
+    setImageFile(optimized.file)
+    setImageStats(optimized)
+    setPreviewUrl(URL.createObjectURL(optimized.file))
   }
 
   const clearImage = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl)
     setImageFile(null)
+    setImageStats(null)
     setPreviewUrl('')
   }
 
@@ -136,18 +152,17 @@ export default function ReportItemPage({ mode = 'lost' }) {
         }
       />
 
-      {error && (
-        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AlertBanner variant="error" message={error} className="mb-5" />
 
       {result && (
-        <div className="mb-6 space-y-4 rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm">
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-6 space-y-4 rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-emerald-800">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
               <h2 className="text-base font-bold">
                 Report Saved &amp; Analyzed by TRACE AI
               </h2>
@@ -180,7 +195,7 @@ export default function ReportItemPage({ mode = 'lost' }) {
               to="/matches"
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
             >
-              View Potential Matches <ArrowRight className="h-3.5 w-3.5" />
+              View Potential Matches <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
             <Link
               to="/listings"
@@ -204,24 +219,28 @@ export default function ReportItemPage({ mode = 'lost' }) {
       >
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <label className="text-sm font-semibold text-slate-900">
+            <label htmlFor="report-image-input" className="text-sm font-semibold text-slate-900">
               Item Photograph {isLost ? '(Optional reference photo)' : '(Required)'}
             </label>
             <StatusBadge variant="indigo">
-              <Lock className="h-3 w-3" /> Private Supabase Bucket
+              <Lock className="h-3 w-3" aria-hidden="true" /> Private Supabase Bucket
             </StatusBadge>
           </div>
 
           {!previewUrl ? (
-            <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center transition hover:border-indigo-400 hover:bg-indigo-50/40">
-              <UploadCloud className="mb-3 h-9 w-9 text-indigo-600" />
+            <label
+              htmlFor="report-image-input"
+              className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center transition hover:border-indigo-400 hover:bg-indigo-50/40 focus-within:ring-2 focus-within:ring-indigo-500"
+            >
+              <UploadCloud className="mb-3 h-9 w-9 text-indigo-600" aria-hidden="true" />
               <span className="text-sm font-semibold text-slate-900">
                 Click to select an item image
               </span>
-              <span className="mt-1 text-xs text-slate-500">
-                JPEG, PNG, or WebP up to 5 MB • Analyzed privately by Gemini Vision
+              <span className="mt-1 text-xs text-slate-600">
+                JPEG, PNG, or WebP • Auto-optimized up to 1440px (max 5 MB) for fast Gemini Vision analysis
               </span>
               <input
+                id="report-image-input"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 onChange={handleFileChange}
@@ -237,11 +256,16 @@ export default function ReportItemPage({ mode = 'lost' }) {
               />
               <div className="flex-1">
                 <p className="text-sm font-semibold text-slate-900">{imageFile?.name}</p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-600">
                   {(imageFile.size / 1024).toFixed(1)} KB • {imageFile.type}
+                  {imageStats?.optimized && (
+                    <span className="ml-1.5 font-medium text-emerald-700">
+                      (Optimized from {(imageStats.originalSize / 1024).toFixed(0)} KB)
+                    </span>
+                  )}
                 </p>
                 <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700">
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   Ready for private Supabase upload &amp; Gemini Vision extraction
                 </p>
               </div>
@@ -250,7 +274,7 @@ export default function ReportItemPage({ mode = 'lost' }) {
                 onClick={clearImage}
                 className="inline-flex items-center gap-1 self-start rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
-                <X className="h-3.5 w-3.5" /> Remove
+                <X className="h-3.5 w-3.5" aria-hidden="true" /> Remove
               </button>
             </div>
           )}
@@ -258,10 +282,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
 
         <div className="grid gap-5 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <label htmlFor="report-title" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
               Item Title
             </label>
             <input
+              id="report-title"
               type="text"
               required
               value={form.title}
@@ -276,10 +301,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <label htmlFor="report-category" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
               Category
             </label>
             <select
+              id="report-category"
               value={form.category}
               onChange={(e) => setForm({ ...form, category: e.target.value })}
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
@@ -293,10 +319,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <label htmlFor="report-location" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
               Campus Location
             </label>
             <select
+              id="report-location"
               value={form.location}
               onChange={(e) => setForm({ ...form, location: e.target.value })}
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
@@ -310,10 +337,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <label htmlFor="report-color" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
               Primary Color
             </label>
             <input
+              id="report-color"
               type="text"
               value={form.color}
               onChange={(e) => setForm({ ...form, color: e.target.value })}
@@ -323,10 +351,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <label htmlFor="report-brand" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
               Brand / Model (Optional)
             </label>
             <input
+              id="report-brand"
               type="text"
               value={form.brand}
               onChange={(e) => setForm({ ...form, brand: e.target.value })}
@@ -336,10 +365,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <label htmlFor="report-date" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
               {isLost ? 'Date Lost' : 'Date Found'}
             </label>
             <input
+              id="report-date"
               type="date"
               value={form.date}
               onChange={(e) => setForm({ ...form, date: e.target.value })}
@@ -349,10 +379,11 @@ export default function ReportItemPage({ mode = 'lost' }) {
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+          <label htmlFor="report-description" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
             Description &amp; Visible Details
           </label>
           <textarea
+            id="report-description"
             rows={4}
             required
             value={form.description}
@@ -363,16 +394,17 @@ export default function ReportItemPage({ mode = 'lost' }) {
         </div>
 
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-          <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-amber-900">
-            <Lock className="h-3.5 w-3.5 text-amber-700" />
+          <label htmlFor="report-secret-clue" className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-amber-900">
+            <Lock className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
             Private Ownership Verification Clue (Never shown publicly)
-          </div>
+          </label>
           <p className="mb-2.5 text-xs text-amber-800">
             {isLost
               ? 'Enter a detail only you know (e.g., wallpaper image, sticker inside wallet, engraved initials) so Agent 3 can verify you.'
               : 'Enter a hidden detail visible on the item (e.g., name inside book, lock-screen photo, card inside wallet) so only the true owner can claim it.'}
           </p>
           <input
+            id="report-secret-clue"
             type="text"
             value={form.secretClue}
             onChange={(e) => setForm({ ...form, secretClue: e.target.value })}
@@ -382,8 +414,8 @@ export default function ReportItemPage({ mode = 'lost' }) {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-          <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-            <Camera className="h-4 w-4 text-indigo-600" />
+          <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+            <Camera className="h-4 w-4 text-indigo-600" aria-hidden="true" />
             Uploads to Supabase → Gemini Vision analysis → Firestore → AI Matching
           </span>
           <button
@@ -391,7 +423,7 @@ export default function ReportItemPage({ mode = 'lost' }) {
             disabled={submitting}
             className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
             {submitting
               ? 'Analyzing & Matching...'
               : isLost

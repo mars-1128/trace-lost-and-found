@@ -1,41 +1,35 @@
 import { Router } from 'express'
 import { FieldValue } from 'firebase-admin/firestore'
+import { VALID_CATEGORIES } from '../constants/categories.js'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
 import { uploadSingleImage } from '../middleware/uploadMiddleware.js'
 import {
-  createSignedImageUrl,
+  createSignedImageUrls,
   deletePrivateImage,
   uploadPrivateImage,
 } from '../services/storageService.js'
 import { analyzeItemFromStorage } from '../services/geminiVisionService.js'
 import { runMatchingForItem } from '../services/matchingService.js'
 import { createNotification } from '../services/notificationService.js'
+import {
+  isValidDocId,
+  serializeDoc,
+  sortDescByDateField,
+} from '../utils/firestoreHelpers.js'
 import { sanitizeText } from '../utils/security.js'
 
 const router = Router()
 
-const VALID_CATEGORIES = new Set([
-  'Phones',
-  'Wallets',
-  'ID Cards',
-  'Earbuds',
-  'Watches',
-  'Keys',
-  'Books',
-  'Bags',
-  'Other',
-])
-
-function formatItemDoc(docSnap, type) {
-  const data = docSnap.data()
-  return {
-    id: docSnap.id,
-    type,
-    ...data,
-    createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
-    updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || null,
+function buildItemsQuery({ db, collectionName, ownerField, userUid, mineOnly, categoryFilter }) {
+  let query = db.collection(collectionName)
+  // Apply at most one equality filter so Firestore automatic single-field indexes suffice
+  if (mineOnly) {
+    query = query.where(ownerField, '==', userUid)
+  } else if (categoryFilter !== 'All' && VALID_CATEGORIES.has(categoryFilter)) {
+    query = query.where('category', '==', categoryFilter)
   }
+  return query.limit(40).get()
 }
 
 router.get('/', requireAuth, async (req, res, next) => {
@@ -48,16 +42,33 @@ router.get('/', requireAuth, async (req, res, next) => {
     const mineOnly = req.query.mine === 'true'
 
     const { db } = getFirebaseAdmin()
-    const results = []
+    const querySpecs = []
 
     if (typeFilter === 'all' || typeFilter === 'lost') {
-      const lostSnap = await db.collection('lostItems').limit(40).get()
-      lostSnap.docs.forEach((doc) => results.push(formatItemDoc(doc, 'lost')))
+      querySpecs.push({ type: 'lost', collectionName: 'lostItems', ownerField: 'ownerUid' })
     }
     if (typeFilter === 'all' || typeFilter === 'found') {
-      const foundSnap = await db.collection('foundItems').limit(40).get()
-      foundSnap.docs.forEach((doc) => results.push(formatItemDoc(doc, 'found')))
+      querySpecs.push({ type: 'found', collectionName: 'foundItems', ownerField: 'finderUid' })
     }
+
+    const snapshots = await Promise.all(
+      querySpecs.map((spec) =>
+        buildItemsQuery({
+          db,
+          collectionName: spec.collectionName,
+          ownerField: spec.ownerField,
+          userUid: req.user.uid,
+          mineOnly,
+          categoryFilter,
+        })
+      )
+    )
+
+    const results = []
+    snapshots.forEach((snap, idx) => {
+      const { type } = querySpecs[idx]
+      snap.docs.forEach((doc) => results.push(serializeDoc(doc, { type })))
+    })
 
     const filtered = results.filter((item) => {
       if (mineOnly) {
@@ -78,14 +89,18 @@ router.get('/', requireAuth, async (req, res, next) => {
       return true
     })
 
-    filtered.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    sortDescByDateField(filtered, 'createdAt')
 
-    const enriched = await Promise.all(
-      filtered.slice(0, 30).map(async (item) => ({
-        ...item,
-        signedImageUrl: await createSignedImageUrl(item.imagePath, 900),
-      }))
+    const topItems = filtered.slice(0, 30)
+    const signedUrlMap = await createSignedImageUrls(
+      topItems.map((item) => item.imagePath),
+      900
     )
+
+    const enriched = topItems.map((item) => ({
+      ...item,
+      signedImageUrl: signedUrlMap.get(item.imagePath) || null,
+    }))
 
     return res.json({ ok: true, items: enriched })
   } catch (error) {
@@ -198,17 +213,18 @@ router.post('/', requireAuth, uploadSingleImage('image'), async (req, res, next)
       updatedAt: FieldValue.serverTimestamp(),
     }
 
-    await itemRef.set(itemPayload)
-
-    // Store private clues strictly server-side
-    await db.collection('privateItemClues').doc(itemRef.id).set({
-      itemId: itemRef.id,
-      itemType: type,
-      ownerUid: req.user.uid,
-      secretClue,
-      privateVerificationHints: visionResult.privateVerificationHints || [],
-      createdAt: FieldValue.serverTimestamp(),
-    })
+    await Promise.all([
+      itemRef.set(itemPayload),
+      // Store private clues strictly server-side
+      db.collection('privateItemClues').doc(itemRef.id).set({
+        itemId: itemRef.id,
+        itemType: type,
+        ownerUid: req.user.uid,
+        secretClue,
+        privateVerificationHints: visionResult.privateVerificationHints || [],
+        createdAt: FieldValue.serverTimestamp(),
+      }),
+    ])
 
     // 4. Run Agent 2 Intelligent Matching (with automatic broad-search replanning)
     const traceSteps = [
@@ -235,7 +251,7 @@ router.post('/', requireAuth, uploadSingleImage('image'), async (req, res, next)
       summary: `Strict category search checked ${matchResult.candidatesChecked} candidate(s) and found ${matchResult.matchesCreated.length} match(es).`,
     })
 
-    if (matchResult.candidatesChecked === 0) {
+    if (matchResult.candidatesChecked === 0 && itemPayload.category !== 'Other') {
       traceSteps.push({
         agentName: 'Agent 2 — Intelligent Matching',
         phase: 'REPLAN',
@@ -255,51 +271,56 @@ router.post('/', requireAuth, uploadSingleImage('image'), async (req, res, next)
       })
     }
 
-    // 5. Notify relevant users about matches >= 50%
-    for (const match of matchResult.matchesCreated) {
-      if (match.score >= 50) {
+    // 5. Notify relevant users about matches >= 50%, save task history, and batch trace logs concurrently
+    const taskRef = db.collection('agentTasks').doc()
+    const logsBatch = db.batch()
+    const nowIso = new Date().toISOString()
+
+    traceSteps.forEach((step, idx) => {
+      const logRef = db.collection('agentActivityLogs').doc()
+      logsBatch.set(logRef, {
+        taskId: taskRef.id,
+        userUid: req.user.uid,
+        stepIndex: idx + 1,
+        ...step,
+        createdAt: nowIso,
+        serverTimestamp: FieldValue.serverTimestamp(),
+      })
+    })
+
+    const notificationPromises = matchResult.matchesCreated
+      .filter((match) => match.score >= 50)
+      .map((match) => {
         const notifyTarget = type === 'lost' ? match.finderUid : match.lostOwnerUid
-        await createNotification({
+        return createNotification({
           recipientUid: notifyTarget,
           type: 'potential_match',
           title: `Potential Match (${match.score}%)`,
           message: `TRACE AI found a ${match.confidenceLabel} between "${match.lostSnapshot.title}" and "${match.foundSnapshot.title}".`,
           relatedMatchId: match.id,
         })
-      }
-    }
+      })
 
-    // Record investigation task & logs for Task History
-    const taskRef = db.collection('agentTasks').doc()
-    await taskRef.set({
-      id: taskRef.id,
-      userUid: req.user.uid,
-      goal: `Auto-investigate ${type} report: ${title}`,
-      planSteps: [
-        'Validate & store image privately in Supabase',
-        'Retrieve image and extract visual features with Gemini',
-        'Save report metadata to Firestore',
-        'Run multimodal matching & notify candidates',
-      ],
-      status: 'completed',
-      currentAgent: 'Agent 2 — Intelligent Matching',
-      finalSummary: `Saved ${type} item "${title}" and found ${matchResult.matchesCreated.length} potential match(es).`,
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    })
-
-    await Promise.all(
-      traceSteps.map((step, idx) =>
-        db.collection('agentActivityLogs').doc().set({
-          taskId: taskRef.id,
-          userUid: req.user.uid,
-          stepIndex: idx + 1,
-          ...step,
-          createdAt: new Date().toISOString(),
-          serverTimestamp: FieldValue.serverTimestamp(),
-        })
-      )
-    )
+    await Promise.all([
+      ...notificationPromises,
+      taskRef.set({
+        id: taskRef.id,
+        userUid: req.user.uid,
+        goal: `Auto-investigate ${type} report: ${title}`,
+        planSteps: [
+          'Validate & store image privately in Supabase',
+          'Retrieve image and extract visual features with Gemini',
+          'Save report metadata to Firestore',
+          'Run multimodal matching & notify candidates',
+        ],
+        status: 'completed',
+        currentAgent: 'Agent 2 — Intelligent Matching',
+        finalSummary: `Saved ${type} item "${title}" and found ${matchResult.matchesCreated.length} potential match(es).`,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+      logsBatch.commit(),
+    ])
 
     return res.status(201).json({
       ok: true,
@@ -322,7 +343,14 @@ router.post('/', requireAuth, uploadSingleImage('image'), async (req, res, next)
 
 router.delete('/:type/:id', requireAuth, async (req, res, next) => {
   try {
-    const type = req.params.type === 'found' ? 'found' : 'lost'
+    if (!['lost', 'found'].includes(req.params.type)) {
+      return res.status(400).json({ error: 'Invalid item type.' })
+    }
+    if (!isValidDocId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid item id.' })
+    }
+
+    const type = req.params.type
     const col = type === 'lost' ? 'lostItems' : 'foundItems'
     const ownerField = type === 'lost' ? 'ownerUid' : 'finderUid'
     const { db } = getFirebaseAdmin()

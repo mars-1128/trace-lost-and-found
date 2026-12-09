@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  AlertCircle,
   CheckCircle2,
   Loader2,
   PackageCheck,
@@ -10,6 +9,8 @@ import {
 import PageHeader from '../components/ui/PageHeader'
 import EmptyState from '../components/ui/EmptyState'
 import StatusBadge from '../components/ui/StatusBadge'
+import AlertBanner from '../components/ui/AlertBanner'
+import LoadingState from '../components/ui/LoadingState'
 import { apiRequest } from '../lib/apiClient'
 
 const RECOVERY_STAGES = [
@@ -96,20 +97,10 @@ export default function RecoveryPage() {
         </div>
       </div>
 
-      {error && (
-        <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AlertBanner variant="error" message={error} className="mb-5" />
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-indigo-600" />
-          <p className="mt-2.5 text-xs font-medium text-slate-500">
-            Loading recovery records...
-          </p>
-        </div>
+        <LoadingState message="Loading recovery records..." />
       ) : recoveries.length === 0 ? (
         <EmptyState
           icon={PackageCheck}
@@ -150,7 +141,11 @@ export default function RecoveryPage() {
                     Human Approval Required Before Sharing Safe Handoff Code
                   </p>
                   <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                    <label htmlFor={`handoff-loc-${rec.id}`} className="sr-only">
+                      Safe campus handoff spot
+                    </label>
                     <input
+                      id={`handoff-loc-${rec.id}`}
                       type="text"
                       value={locations[rec.id] || 'Campus Student Center Security Desk'}
                       onChange={(e) =>

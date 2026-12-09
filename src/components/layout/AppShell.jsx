@@ -1,8 +1,7 @@
-import { useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom'
 import {
   Activity,
-  AlertTriangle,
   Bell,
   Bot,
   CheckCircle2,
@@ -23,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
+import AlertBanner from '../ui/AlertBanner'
 
 const NAV_GROUPS = [
   {
@@ -54,16 +54,16 @@ const NAV_GROUPS = [
   },
 ]
 
-function SidebarContent({ onNavigate }) {
+const SidebarContent = memo(function SidebarContent({ onNavigate }) {
   return (
     <div className="flex h-full flex-col bg-slate-950 text-slate-200">
       <Link
         to="/"
         onClick={onNavigate}
-        className="flex items-center gap-3 border-b border-slate-800/80 px-5 py-4"
+        className="flex items-center gap-3 border-b border-slate-800/80 px-5 py-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
       >
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white shadow-sm">
-          <Search className="h-5 w-5" />
+          <Search className="h-5 w-5" aria-hidden="true" />
         </div>
         <div>
           <span className="block text-base font-bold tracking-tight text-white">
@@ -75,7 +75,7 @@ function SidebarContent({ onNavigate }) {
         </div>
       </Link>
 
-      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
+      <nav aria-label="Main navigation" className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
             <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -88,14 +88,14 @@ function SidebarContent({ onNavigate }) {
                     to={to}
                     onClick={onNavigate}
                     className={({ isActive }) =>
-                      `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                         isActive
                           ? 'bg-indigo-600 text-white shadow-sm'
                           : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                       }`
                     }
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{label}</span>
                   </NavLink>
                 </li>
@@ -109,11 +109,11 @@ function SidebarContent({ onNavigate }) {
         <div className="rounded-xl bg-slate-900/90 p-3 ring-1 ring-slate-800">
           <div className="flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-medium text-slate-200">
-              <Activity className="h-3.5 w-3.5 text-cyan-400" />
+              <Activity className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
               Session Status
             </span>
             <span className="inline-flex items-center gap-1 text-emerald-400">
-              <CheckCircle2 className="h-3 w-3" />
+              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
               Authenticated
             </span>
           </div>
@@ -124,12 +124,21 @@ function SidebarContent({ onNavigate }) {
       </div>
     </div>
   )
-}
+})
 
 export default function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const { user, profile, profileWarning, logout } = useAuth()
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobileOpen])
 
   const handleLogout = async () => {
     await logout()
@@ -140,6 +149,13 @@ export default function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-slate-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-indigo-600 focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">
         <div className="sticky top-0 h-screen">
@@ -149,7 +165,12 @@ export default function AppShell() {
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          className="fixed inset-0 z-50 flex lg:hidden"
+        >
           <div
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm"
             onClick={() => setMobileOpen(false)}
@@ -159,9 +180,9 @@ export default function AppShell() {
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close navigation menu"
-              className="absolute top-3 right-3 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="absolute top-3 right-3 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
-              <X className="h-5 w-5" />
+              <X className="h-5 w-5" aria-hidden="true" />
             </button>
             <SidebarContent onNavigate={() => setMobileOpen(false)} />
           </div>
@@ -176,12 +197,13 @@ export default function AppShell() {
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
               className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <div className="hidden items-center gap-2 text-xs font-medium text-slate-500 sm:flex">
-              <ClipboardList className="h-4 w-4 text-indigo-600" />
+            <div className="hidden items-center gap-2 text-xs font-medium text-slate-600 sm:flex">
+              <ClipboardList className="h-4 w-4 text-indigo-600" aria-hidden="true" />
               <span>PromptWars X NI — PS 01 Campus Lost &amp; Found</span>
             </div>
           </div>
@@ -204,7 +226,7 @@ export default function AppShell() {
               aria-label="Notifications"
               className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100"
             >
-              <Bell className="h-5 w-5" />
+              <Bell className="h-5 w-5" aria-hidden="true" />
             </Link>
             {user ? (
               <div className="flex items-center gap-2">
@@ -212,7 +234,7 @@ export default function AppShell() {
                   to="/profile"
                   className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:inline-flex"
                 >
-                  <User className="h-3.5 w-3.5 text-indigo-600" />
+                  <User className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
                   <span className="max-w-[140px] truncate">{displayName}</span>
                 </Link>
                 <button
@@ -220,7 +242,7 @@ export default function AppShell() {
                   onClick={handleLogout}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 sm:text-sm"
                 >
-                  <LogOut className="h-3.5 w-3.5" />
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Sign Out</span>
                 </button>
               </div>
@@ -235,13 +257,8 @@ export default function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          {profileWarning && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <span>{profileWarning}</span>
-            </div>
-          )}
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8">
+          <AlertBanner variant="warning" message={profileWarning} className="mb-5" />
           <Outlet />
         </main>
       </div>

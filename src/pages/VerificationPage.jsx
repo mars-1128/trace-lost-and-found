@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlertCircle,
   CheckCircle2,
   Loader2,
   Lock,
@@ -12,6 +11,8 @@ import {
 import PageHeader from '../components/ui/PageHeader'
 import EmptyState from '../components/ui/EmptyState'
 import StatusBadge from '../components/ui/StatusBadge'
+import AlertBanner from '../components/ui/AlertBanner'
+import LoadingState from '../components/ui/LoadingState'
 import { apiRequest } from '../lib/apiClient'
 
 export default function VerificationPage() {
@@ -112,20 +113,10 @@ export default function VerificationPage() {
         }
       />
 
-      {error && (
-        <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      <AlertBanner variant="error" message={error} className="mb-5" />
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-indigo-600" />
-          <p className="mt-2.5 text-xs font-medium text-slate-500">
-            Loading ownership challenges...
-          </p>
-        </div>
+        <LoadingState message="Loading ownership challenges..." />
       ) : verifications.length === 0 ? (
         <EmptyState
           icon={ShieldCheck}
@@ -168,11 +159,15 @@ export default function VerificationPage() {
                   const submittedAnswer = ver.answers?.find((a) => a.questionId === q.id)?.answer
                   return (
                     <div key={q.id} className="rounded-xl bg-slate-50 p-4">
-                      <p className="text-xs font-semibold text-slate-800">
+                      <label
+                        htmlFor={`ver-answer-${ver.id}-${q.id}`}
+                        className="block text-xs font-semibold text-slate-800"
+                      >
                         Q{idx + 1}. {q.prompt}
-                      </p>
+                      </label>
                       {ver.status === 'awaiting_answers' ? (
                         <input
+                          id={`ver-answer-${ver.id}-${q.id}`}
                           type="text"
                           value={answersByVerId[ver.id]?.[q.id] || ''}
                           onChange={(e) => handleAnswerChange(ver.id, q.id, e.target.value)}

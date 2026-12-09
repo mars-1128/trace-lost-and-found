@@ -1,7 +1,12 @@
 import { Router } from 'express'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
-import { enrichMatchWithSignedUrls } from '../services/matchingService.js'
+import { enrichMatchesWithSignedUrls } from '../services/matchingService.js'
+import {
+  fetchDualRoleDocs,
+  serializeDoc,
+  sortDescByDateField,
+} from '../utils/firestoreHelpers.js'
 
 const router = Router()
 
@@ -10,68 +15,55 @@ router.get('/', requireAuth, async (req, res, next) => {
     const { db } = getFirebaseAdmin()
 
     const [
-      lostSnap,
-      foundSnap,
-      ownerMatchSnap,
-      finderMatchSnap,
-      ownerRecSnap,
-      finderRecSnap,
-      notifSnap,
+      lostCountSnap,
+      foundCountSnap,
+      matches,
+      recoveries,
+      unreadCountSnap,
       tasksSnap,
     ] = await Promise.all([
-      db.collection('lostItems').where('status', '==', 'active').limit(50).get(),
-      db.collection('foundItems').where('status', '==', 'active').limit(50).get(),
-      db.collection('potentialMatches').where('lostOwnerUid', '==', req.user.uid).limit(20).get(),
-      db.collection('potentialMatches').where('finderUid', '==', req.user.uid).limit(20).get(),
-      db.collection('recoveryRecords').where('ownerUid', '==', req.user.uid).limit(20).get(),
-      db.collection('recoveryRecords').where('finderUid', '==', req.user.uid).limit(20).get(),
-      db.collection('notifications').where('recipientUid', '==', req.user.uid).where('read', '==', false).limit(20).get(),
+      db.collection('lostItems').where('status', '==', 'active').count().get(),
+      db.collection('foundItems').where('status', '==', 'active').count().get(),
+      fetchDualRoleDocs(db, 'potentialMatches', 'lostOwnerUid', 'finderUid', req.user.uid, 20),
+      fetchDualRoleDocs(db, 'recoveryRecords', 'ownerUid', 'finderUid', req.user.uid, 20),
+      db
+        .collection('notifications')
+        .where('recipientUid', '==', req.user.uid)
+        .where('read', '==', false)
+        .count()
+        .get(),
       db.collection('agentTasks').where('userUid', '==', req.user.uid).limit(10).get(),
     ])
 
-    const matchMap = new Map()
-    for (const d of [...ownerMatchSnap.docs, ...finderMatchSnap.docs]) {
-      matchMap.set(d.id, { id: d.id, ...d.data() })
-    }
+    const recoveredCount = recoveries.filter((r) => r.stage === 'recovered').length
 
-    const recoveryMap = new Map()
-    for (const d of [...ownerRecSnap.docs, ...finderRecSnap.docs]) {
-      recoveryMap.set(d.id, d.data())
-    }
-    const recoveredCount = Array.from(recoveryMap.values()).filter(
-      (r) => r.stage === 'recovered'
-    ).length
-
-    const recentMatches = await Promise.all(
-      Array.from(matchMap.values())
-        .sort((a, b) => (b.score || 0) - (a.score || 0))
-        .slice(0, 4)
-        .map((m) => enrichMatchWithSignedUrls(m))
+    const recentMatches = await enrichMatchesWithSignedUrls(
+      [...matches].sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 4)
     )
 
-    const recentTasks = tasksSnap.docs
-      .map((d) => {
-        const data = d.data()
+    const recentTasks = sortDescByDateField(
+      tasksSnap.docs.map((doc) => {
+        const serialized = serializeDoc(doc)
         return {
-          id: d.id,
-          goal: data.goal,
-          status: data.status,
-          currentAgent: data.currentAgent,
-          finalSummary: data.finalSummary,
-          createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
+          id: serialized.id,
+          goal: serialized.goal,
+          status: serialized.status,
+          currentAgent: serialized.currentAgent,
+          finalSummary: serialized.finalSummary,
+          createdAt: serialized.createdAt,
         }
-      })
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-      .slice(0, 4)
+      }),
+      'createdAt'
+    ).slice(0, 4)
 
     return res.json({
       ok: true,
       metrics: {
-        activeLostCount: lostSnap.size,
-        activeFoundCount: foundSnap.size,
-        potentialMatchesCount: matchMap.size,
+        activeLostCount: lostCountSnap.data().count,
+        activeFoundCount: foundCountSnap.data().count,
+        potentialMatchesCount: matches.length,
         recoveredCount,
-        unreadNotificationsCount: notifSnap.size,
+        unreadNotificationsCount: unreadCountSnap.data().count,
       },
       recentMatches,
       recentTasks,

@@ -1,6 +1,11 @@
 import { Router } from 'express'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
+import {
+  isValidDocId,
+  serializeDoc,
+  sortDescByDateField,
+} from '../utils/firestoreHelpers.js'
 
 const router = Router()
 
@@ -13,16 +18,10 @@ router.get('/', requireAuth, async (req, res, next) => {
       .limit(40)
       .get()
 
-    const notifications = snap.docs
-      .map((doc) => {
-        const d = doc.data()
-        return {
-          ...d,
-          id: doc.id,
-          createdAt: d.createdAt?.toDate?.()?.toISOString?.() || null,
-        }
-      })
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    const notifications = sortDescByDateField(
+      snap.docs.map((doc) => serializeDoc(doc)),
+      'createdAt'
+    )
 
     return res.json({ ok: true, notifications })
   } catch (error) {
@@ -32,6 +31,10 @@ router.get('/', requireAuth, async (req, res, next) => {
 
 router.patch('/:id/read', requireAuth, async (req, res, next) => {
   try {
+    if (!isValidDocId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid notification id.' })
+    }
+
     const { db } = getFirebaseAdmin()
     const ref = db.collection('notifications').doc(req.params.id)
     const snap = await ref.get()
@@ -59,7 +62,12 @@ router.post('/read-all', requireAuth, async (req, res, next) => {
       .limit(40)
       .get()
 
-    await Promise.all(snap.docs.map((d) => d.ref.update({ read: true })))
+    if (!snap.empty) {
+      const batch = db.batch()
+      snap.docs.forEach((d) => batch.update(d.ref, { read: true }))
+      await batch.commit()
+    }
+
     return res.json({ ok: true, updated: snap.size })
   } catch (error) {
     return next(error)

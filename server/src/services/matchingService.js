@@ -2,7 +2,7 @@ import { FieldValue } from 'firebase-admin/firestore'
 import { env } from '../config/env.js'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { createGeminiInteraction } from '../config/gemini.js'
-import { createSignedImageUrl } from './storageService.js'
+import { createSignedImageUrls } from './storageService.js'
 import {
   parseJsonFromModelText,
   sanitizeUntrustedPromptField,
@@ -83,7 +83,7 @@ function summarizeItemForMatcher(item) {
   }
 }
 
-function preScoreCandidate(source, candidate) {
+export function preScoreCandidate(source, candidate) {
   let pts = 0
   if (source.category && candidate.category === source.category) pts += 30
   if (
@@ -179,7 +179,7 @@ CANDIDATES: ${JSON.stringify(rankedCandidates.map(summarizeItemForMatcher))}
   const evaluations = Array.isArray(parsed?.evaluations) ? parsed.evaluations : []
   const candidateMap = new Map(rankedCandidates.map((c) => [c.id, c]))
 
-  const matchesCreated = []
+  const pendingRecords = []
   for (const ev of evaluations) {
     const cand = candidateMap.get(ev.candidateId)
     if (!cand) continue
@@ -221,17 +221,31 @@ CANDIDATES: ${JSON.stringify(rankedCandidates.map(summarizeItemForMatcher))}
       updatedAt: FieldValue.serverTimestamp(),
     }
 
-    const matchRef = db.collection('potentialMatches').doc(matchId)
-    const existing = await matchRef.get()
-    if (!existing.exists) {
-      matchRecord.createdAt = FieldValue.serverTimestamp()
-    }
-    await matchRef.set(matchRecord, { merge: true })
-
-    matchesCreated.push(await enrichMatchWithSignedUrls(matchRecord))
+    pendingRecords.push({
+      ref: db.collection('potentialMatches').doc(matchId),
+      record: matchRecord,
+    })
   }
 
-  matchesCreated.sort((a, b) => b.score - a.score)
+  let matchesCreated = []
+  if (pendingRecords.length > 0) {
+    const existingSnaps = await db.getAll(...pendingRecords.map((item) => item.ref))
+    const batch = db.batch()
+
+    pendingRecords.forEach(({ ref, record }, idx) => {
+      if (!existingSnaps[idx]?.exists) {
+        record.createdAt = FieldValue.serverTimestamp()
+      }
+      batch.set(ref, record, { merge: true })
+    })
+
+    await batch.commit()
+    matchesCreated = await enrichMatchesWithSignedUrls(
+      pendingRecords.map((item) => item.record)
+    )
+    matchesCreated.sort((a, b) => b.score - a.score)
+  }
+
   return {
     candidatesChecked: rankedCandidates.length,
     matchesCreated,
@@ -239,21 +253,31 @@ CANDIDATES: ${JSON.stringify(rankedCandidates.map(summarizeItemForMatcher))}
   }
 }
 
-export async function enrichMatchWithSignedUrls(match) {
-  const [lostSignedUrl, foundSignedUrl] = await Promise.all([
-    createSignedImageUrl(match.lostSnapshot?.imagePath, 900),
-    createSignedImageUrl(match.foundSnapshot?.imagePath, 900),
-  ])
+export async function enrichMatchesWithSignedUrls(matches = []) {
+  if (!matches.length) return []
 
-  return {
+  const paths = []
+  for (const match of matches) {
+    if (match.lostSnapshot?.imagePath) paths.push(match.lostSnapshot.imagePath)
+    if (match.foundSnapshot?.imagePath) paths.push(match.foundSnapshot.imagePath)
+  }
+
+  const signedUrlMap = await createSignedImageUrls(paths, 900)
+
+  return matches.map((match) => ({
     ...match,
     lostSnapshot: {
       ...match.lostSnapshot,
-      signedImageUrl: lostSignedUrl,
+      signedImageUrl: signedUrlMap.get(match.lostSnapshot?.imagePath) || null,
     },
     foundSnapshot: {
       ...match.foundSnapshot,
-      signedImageUrl: foundSignedUrl,
+      signedImageUrl: signedUrlMap.get(match.foundSnapshot?.imagePath) || null,
     },
-  }
+  }))
+}
+
+export async function enrichMatchWithSignedUrls(match) {
+  const [enriched] = await enrichMatchesWithSignedUrls([match])
+  return enriched
 }

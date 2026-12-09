@@ -1,5 +1,6 @@
 import { env } from '../config/env.js'
 import { createGeminiInteraction } from '../config/gemini.js'
+import { ITEM_CATEGORIES, VALID_CATEGORIES } from '../constants/categories.js'
 import { downloadPrivateImage } from './storageService.js'
 import {
   parseJsonFromModelText,
@@ -7,23 +8,11 @@ import {
   sanitizeUntrustedPromptField,
 } from '../utils/security.js'
 
-const VALID_CATEGORIES = [
-  'Phones',
-  'Wallets',
-  'ID Cards',
-  'Earbuds',
-  'Watches',
-  'Keys',
-  'Books',
-  'Bags',
-  'Other',
-]
-
 const VISION_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
     objectType: { type: 'string' },
-    category: { type: 'string', enum: VALID_CATEGORIES },
+    category: { type: 'string', enum: ITEM_CATEGORIES },
     primaryColor: { type: 'string' },
     secondaryColors: { type: 'array', items: { type: 'string' } },
     brandOrModel: { type: 'string' },
@@ -51,8 +40,8 @@ const VISION_RESPONSE_SCHEMA = {
   ],
 }
 
-function normalizeAnalysis(parsed, fallbackCategory = 'Other') {
-  const category = VALID_CATEGORIES.includes(parsed?.category)
+export function normalizeAnalysis(parsed, fallbackCategory = 'Other') {
+  const category = VALID_CATEGORIES.has(parsed?.category)
     ? parsed.category
     : fallbackCategory
 

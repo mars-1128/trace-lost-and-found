@@ -10,30 +10,27 @@ import {
   createNotification,
   createOrUpdateRecoveryForMatch,
 } from '../services/notificationService.js'
+import {
+  fetchDualRoleDocs,
+  isValidDocId,
+  sortDescByDateField,
+} from '../utils/firestoreHelpers.js'
 
 const router = Router()
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const { db } = getFirebaseAdmin()
-    const [claimSnap, verSnap] = await Promise.all([
-      db.collection('verificationRequests').where('claimantUid', '==', req.user.uid).limit(30).get(),
-      db.collection('verificationRequests').where('verifierUid', '==', req.user.uid).limit(30).get(),
-    ])
-
-    const seen = new Map()
-    for (const doc of [...claimSnap.docs, ...verSnap.docs]) {
-      const data = doc.data()
-      seen.set(doc.id, {
-        ...data,
-        id: doc.id,
-        createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
-        updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || null,
-      })
-    }
-
-    const verifications = Array.from(seen.values()).sort((a, b) =>
-      (b.createdAt || '').localeCompare(a.createdAt || '')
+    const verifications = sortDescByDateField(
+      await fetchDualRoleDocs(
+        db,
+        'verificationRequests',
+        'claimantUid',
+        'verifierUid',
+        req.user.uid,
+        30
+      ),
+      'createdAt'
     )
 
     return res.json({ ok: true, verifications })
@@ -44,9 +41,9 @@ router.get('/', requireAuth, async (req, res, next) => {
 
 router.post('/', requireAuth, async (req, res, next) => {
   try {
-    const matchId = String(req.body?.matchId || '')
-    if (!matchId) {
-      return res.status(400).json({ error: 'matchId is required.' })
+    const matchId = String(req.body?.matchId || '').trim()
+    if (!isValidDocId(matchId)) {
+      return res.status(400).json({ error: 'Valid matchId is required.' })
     }
 
     const challenge = await createVerificationChallenge({
@@ -72,6 +69,9 @@ router.post('/', requireAuth, async (req, res, next) => {
 
 router.post('/:id/submit', requireAuth, async (req, res, next) => {
   try {
+    if (!isValidDocId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid verification id.' })
+    }
     const answers = req.body?.answers
     if (!Array.isArray(answers) || answers.length === 0) {
       return res.status(400).json({ error: 'Verification answers are required.' })
@@ -99,6 +99,9 @@ router.post('/:id/submit', requireAuth, async (req, res, next) => {
 
 router.post('/:id/confirm', requireAuth, async (req, res, next) => {
   try {
+    if (!isValidDocId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid verification id.' })
+    }
     const approved = Boolean(req.body?.approved)
     const updated = await confirmVerificationDecision({
       verificationId: req.params.id,
