@@ -4,7 +4,7 @@
 Students on college campuses frequently lose personal belongings such as phones, wallets, ID cards, earbuds, watches, keys, books, and bags. Traditional campus lost-and-found relies on fragmented notice boards, WhatsApp/Telegram groups, and manual searching—making it slow to match lost and found items and risky to verify rightful ownership without exposing sensitive personal details.
 
 ## 2. Solution Description
-**TRACE — AI Lost & Found Detective** is a multi-agent AI campus recovery platform that automates visual intake, cross-report matching, zero-leak ownership verification, and guided handoff. Users upload item photos to private Supabase Storage, where our Express backend retrieves the image and invokes Google Gemini Vision (`gemini-4-hydrogen`) to extract structured visual attributes, matches reports across Cloud Firestore, verifies true ownership using hidden clues, and pauses for human approval before sharing campus handoff details.
+**TRACE — AI Lost & Found Detective** is a multi-agent AI campus recovery platform that automates visual intake, cross-report matching, zero-leak ownership verification, and guided handoff. Users upload item photos to private Supabase Storage, where our Express backend retrieves the image and invokes Google Gemini Vision (`gemini-3.5-flash-lite` with automatic failover) to extract structured visual attributes, matches reports across Cloud Firestore, verifies true ownership using hidden clues, and pauses for human approval before sharing campus handoff details.
 
 ## 3. Agent Responsibilities
 | Agent | Responsibility | Security Guardrail |
@@ -15,7 +15,7 @@ Students on college campuses frequently lose personal belongings such as phones,
 | **Agent 4 — Notification & Recovery** | Dispatches in-app match/verification alerts, creates `recoveryRecords`, generates a handoff code, and tracks recovery status. | **Human Approval Gate**: Never unlocks handoff details or marks an item `recovered` without explicit human approval. |
 
 ## 4. Tools & API Integrations
-- **Google Gemini API (`@google/genai`, `gemini-4-hydrogen`)**: Multimodal image understanding (`ImageContent`), structured JSON outputs (`response_format`), and native function calling (`tools` + `function_call` / `function_result` loop).
+- **Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite`)**: Multimodal image understanding (`ImageContent`), structured JSON outputs (`response_format`), and native function calling (`tools` + `function_call` / `function_result` loop).
 - **Firebase Authentication (Spark Free)**: Email/Password user accounts with persistent sessions and server-side ID token verification (`firebase-admin`).
 - **Cloud Firestore (Spark Free)**: Stores `users`, `lostItems`, `foundItems`, `privateItemClues`, `potentialMatches`, `verificationRequests`, `privateVerificationRubrics`, `notifications`, `recoveryRecords`, `agentTasks`, and `agentActivityLogs`.
 - **Supabase Storage (Free Tier — Private Bucket)**: Permanent private storage (`trace-item-images`) with short-lived signed URLs.
@@ -26,7 +26,7 @@ flowchart LR
   UI["React + Vite + Tailwind UI"] -->|Firebase Auth ID Token + Multipart Image| API["Express.js Backend (server/)"]
   API -->|Verify ID Token| FBAuth["Firebase Admin Auth"]
   API -->|Upload & Download Image + 15m Signed URL| Supa["Supabase Private Bucket"]
-  API -->|Image Bytes + Sanitized Prompt + Tools| Gemini["Gemini API (gemini-4-hydrogen)"]
+  API -->|Image Bytes + Sanitized Prompt + Tools| Gemini["Gemini API (gemini-3.5-flash-lite)"]
   API -->|Read/Write Metadata & Trace Logs| FS["Cloud Firestore (Spark)"]
   UI -->|Email/Password Login| FBAuth
 ```

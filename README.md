@@ -1,7 +1,7 @@
 # TRACE — AI Lost & Found Detective
 
 **Hackathon:** PromptWars X NI — PS 01 (The Lost & Found Detective)  
-**Stack:** React 19 + Vite + Tailwind CSS • Node.js + Express • Firebase Auth & Firestore (Spark Free) • Supabase Storage (Free Private Bucket) • Google Gemini API (`@google/genai` `gemini-4-hydrogen`)
+**Stack:** React 19 + Vite + Tailwind CSS • Node.js + Express • Firebase Auth & Firestore (Spark Free) • Supabase Storage (Free Private Bucket) • Google Gemini API (`@google/genai`, `gemini-3.5-flash-lite` with automatic model failover)
 
 ---
 
@@ -31,6 +31,8 @@ npm install --prefix server
 
 ### 3. Verify Connections & Run Tests
 ```powershell
+npm test
+npm test --prefix server
 npm run check:connections --prefix server
 npm run test:auth --prefix server
 npm run test:e2e --prefix server

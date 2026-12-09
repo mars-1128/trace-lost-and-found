@@ -66,7 +66,13 @@ export async function createOrUpdateRecoveryForMatch({
   }
 
   await recoveryRef.set(record, { merge: true })
-  return (await recoveryRef.get()).data()
+  return {
+    ...record,
+    createdAt: existing.exists
+      ? existing.data().createdAt?.toDate?.()?.toISOString?.() || null
+      : new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
 }
 
 export async function approveAndAdvanceRecovery({
@@ -91,26 +97,38 @@ export async function approveAndAdvanceRecovery({
   }
 
   if (action === 'approve_handoff') {
-    await ref.update({
+    const cleanLocation =
+      sanitizeText(handoffLocation, 120) || 'Campus Student Center Helpdesk'
+    const patch = {
       approvedByHuman: true,
       approvedByUid: actorUid,
       stage: 'handoff_scheduled',
-      handoffLocation: sanitizeText(handoffLocation, 120) || 'Campus Student Center Helpdesk',
-      updatedAt: FieldValue.serverTimestamp(),
-    })
-
+      handoffLocation: cleanLocation,
+    }
     const recipientUid = actorUid === record.ownerUid ? record.finderUid : record.ownerUid
-    await createNotification({
-      recipientUid,
-      type: 'recovery_approved',
-      title: 'Handoff Approved',
-      message: `Human approval granted for "${record.itemTitle}". Meet at ${sanitizeText(
-        handoffLocation,
-        120
-      )} with handoff code ${record.handoffCode}.`,
-      relatedMatchId: record.matchId,
-    })
-  } else if (action === 'mark_recovered') {
+
+    await Promise.all([
+      ref.update({
+        ...patch,
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+      createNotification({
+        recipientUid,
+        type: 'recovery_approved',
+        title: 'Handoff Approved',
+        message: `Human approval granted for "${record.itemTitle}". Meet at ${cleanLocation} with handoff code ${record.handoffCode}.`,
+        relatedMatchId: record.matchId,
+      }),
+    ])
+
+    return {
+      ...record,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
+  if (action === 'mark_recovered') {
     if (!record.approvedByHuman) {
       throw Object.assign(
         new Error('Human handoff approval is required before marking an item recovered.'),
@@ -118,29 +136,32 @@ export async function approveAndAdvanceRecovery({
       )
     }
 
-    await ref.update({
+    const batch = db.batch()
+    batch.update(ref, {
       stage: 'recovered',
       recoveredAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     })
+    batch.update(db.collection('lostItems').doc(record.lostItemId), {
+      status: 'recovered',
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    batch.update(db.collection('foundItems').doc(record.foundItemId), {
+      status: 'recovered',
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    batch.update(db.collection('potentialMatches').doc(record.matchId), {
+      status: 'recovered',
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
 
-    await Promise.all([
-      db.collection('lostItems').doc(record.lostItemId).update({
-        status: 'recovered',
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      db.collection('foundItems').doc(record.foundItemId).update({
-        status: 'recovered',
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      db.collection('potentialMatches').doc(record.matchId).update({
-        status: 'recovered',
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-    ])
-  } else {
-    throw Object.assign(new Error('Invalid recovery action.'), { status: 400 })
+    return {
+      ...record,
+      stage: 'recovered',
+      updatedAt: new Date().toISOString(),
+    }
   }
 
-  return (await ref.get()).data()
+  throw Object.assign(new Error('Invalid recovery action.'), { status: 400 })
 }

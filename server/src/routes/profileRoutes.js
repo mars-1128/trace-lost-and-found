@@ -2,29 +2,25 @@ import { Router } from 'express'
 import { FieldValue } from 'firebase-admin/firestore'
 import { getFirebaseAdmin } from '../config/firebaseAdmin.js'
 import { requireAuth } from '../middleware/authMiddleware.js'
+import { sanitizeText } from '../utils/security.js'
 
 const router = Router()
 
-function sanitizeText(value, maxLen) {
-  if (typeof value !== 'string') return ''
-  return value.trim().slice(0, maxLen)
-}
-
-function formatProfileDoc(docSnap, fallbackUser) {
-  const data = docSnap.exists ? docSnap.data() : {}
+function formatProfileDoc(data, fallbackUser) {
+  const src = data || {}
   return {
     uid: fallbackUser.uid,
-    email: data.email || fallbackUser.email || '',
-    name: data.name || fallbackUser.name || 'Campus User',
-    campusId: data.campusId || '',
-    department: data.department || '',
-    role: data.role || 'student',
+    email: src.email || fallbackUser.email || '',
+    name: src.name || fallbackUser.name || 'Campus User',
+    campusId: src.campusId || '',
+    department: src.department || '',
+    role: src.role || 'student',
     notificationPrefs: {
-      matchAlerts: data.notificationPrefs?.matchAlerts ?? true,
-      requireHumanApproval: data.notificationPrefs?.requireHumanApproval ?? true,
+      matchAlerts: src.notificationPrefs?.matchAlerts ?? true,
+      requireHumanApproval: src.notificationPrefs?.requireHumanApproval ?? true,
     },
-    createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null,
-    updatedAt: data.updatedAt?.toDate?.()?.toISOString?.() || null,
+    createdAt: src.createdAt?.toDate?.()?.toISOString?.() || src.createdAt || null,
+    updatedAt: src.updatedAt?.toDate?.()?.toISOString?.() || src.updatedAt || null,
   }
 }
 
@@ -32,10 +28,11 @@ router.get('/', requireAuth, async (req, res, next) => {
   try {
     const { db } = getFirebaseAdmin()
     const userRef = db.collection('users').doc(req.user.uid)
-    let snap = await userRef.get()
+    const snap = await userRef.get()
 
     if (!snap.exists) {
-      await userRef.set({
+      const nowIso = new Date().toISOString()
+      const initialProfile = {
         uid: req.user.uid,
         email: req.user.email || '',
         name: req.user.name || 'Campus User',
@@ -48,13 +45,20 @@ router.get('/', requireAuth, async (req, res, next) => {
         },
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
+      }
+      await userRef.set(initialProfile)
+      return res.json({
+        ok: true,
+        profile: formatProfileDoc(
+          { ...initialProfile, createdAt: nowIso, updatedAt: nowIso },
+          req.user
+        ),
       })
-      snap = await userRef.get()
     }
 
     return res.json({
       ok: true,
-      profile: formatProfileDoc(snap, req.user),
+      profile: formatProfileDoc(snap.data(), req.user),
     })
   } catch (error) {
     return next(error)
@@ -98,6 +102,9 @@ router.put('/', requireAuth, async (req, res, next) => {
     const userRef = db.collection('users').doc(req.user.uid)
     const existing = await userRef.get()
 
+    const baseData = existing.exists ? existing.data() : {}
+    const nowIso = new Date().toISOString()
+
     if (!existing.exists) {
       updates.uid = req.user.uid
       updates.email = req.user.email || ''
@@ -112,19 +119,27 @@ router.put('/', requireAuth, async (req, res, next) => {
       }
     }
 
-    await userRef.set(updates, { merge: true })
+    await Promise.all([
+      userRef.set(updates, { merge: true }),
+      updates.name
+        ? auth.updateUser(req.user.uid, { displayName: updates.name })
+        : Promise.resolve(),
+    ])
 
-    if (updates.name) {
-      await auth.updateUser(req.user.uid, { displayName: updates.name })
-    }
-
-    const updatedSnap = await userRef.get()
     return res.json({
       ok: true,
-      profile: formatProfileDoc(updatedSnap, {
-        ...req.user,
-        name: updates.name || req.user.name,
-      }),
+      profile: formatProfileDoc(
+        {
+          ...baseData,
+          ...updates,
+          createdAt: baseData.createdAt || nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          ...req.user,
+          name: updates.name || req.user.name,
+        }
+      ),
     })
   } catch (error) {
     return next(error)
